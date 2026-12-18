@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+.DS_Store
+
+# Copyrighted sheet music used as local test material. Never commit.
+Fixtures/private/
