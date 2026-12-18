@@ -36,8 +36,9 @@ public struct ChordSymbol: Sendable, Codable, Hashable, CustomStringConvertible 
     }
 
     /// Parses a chord symbol, or returns `nil` when the text is something else, such as a section label.
+    /// A triangle (`Δ`) for a major seventh counts as part of the suffix.
     public init?(_ text: String) {
-        let pattern = /([A-G])([b#]?)((?:maj|ma|min|dim|aug|sus|add|m|M|[0-9]|[b#][0-9]|\(|\)|\+|-|o)*)(?:\/([A-G])([b#]?))?/
+        let pattern = /([A-G])([b#]?)((?:maj|ma|min|dim|aug|sus|add|m|M|[0-9]|[b#][0-9]|\(|\)|\+|-|o|\u{394}|\u{2206})*)(?:\/([A-G])([b#]?))?/
         guard let match = text.wholeMatch(of: pattern), let root = Note(letter: match.1, accidental: match.2) else {
             return nil
         }

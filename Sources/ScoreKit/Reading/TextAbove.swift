@@ -89,6 +89,7 @@ struct TextAbove: Sendable {
     /// word, as two chords sharing a beat often are. A new chord starts at a root letter that does
     /// not follow a slash; the word is split only when every part is a chord symbol.
     private static func chordParts(of word: [PlacedGlyph]) -> [([PlacedGlyph], ChordSymbol)]? {
+        let word = followingTheirLetters(word)
         if let symbol = ChordSymbol(word.map(\.text).joined()) {
             return [(word, symbol)]
         }
@@ -110,6 +111,25 @@ struct TextAbove: Sendable {
     }
 
     private static let rootLetters: Set<String> = ["A", "B", "C", "D", "E", "F", "G"]
+
+    /// The glyphs of a word with each music font accidental right after the letter it belongs to.
+    /// Where two chord symbols are set so close that the next letter starts under the accidental of
+    /// the one before, the accidental sorts after that letter by x, though it starts where the
+    /// letter before ends and the next letter has hardly begun.
+    private static func followingTheirLetters(_ word: [PlacedGlyph]) -> [PlacedGlyph] {
+        var word = word
+        for index in word.indices.dropFirst(2) where word[index].isAccidental {
+            let (owner, overlapping) = (word[index - 2], word[index - 1])
+            if !owner.isMusic, !overlapping.isMusic, abs(word[index].x - owner.right) < accidentalJoin,
+               word[index].x - overlapping.x < overlapping.width / 2 {
+                word.swapAt(index - 1, index)
+            }
+        }
+        return word
+    }
+
+    /// An accidental starts within this distance (points) of the end of its letter.
+    private static let accidentalJoin = 1.5
 
     /// A bare note name set just below a chord symbol is the chord's bass, stacked instead of written
     /// after a slash: `A6` over `C#` reads as `A6/C#`.

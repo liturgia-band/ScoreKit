@@ -103,6 +103,11 @@ extension ContentStreamInterpreter {
             guard let width = Operands(scanner: scanner).number() else { return }
             interpreter(info)?.state.lineWidth = width
         }
+        CGPDFOperatorTableSetCallback(table, "d") { scanner, info in
+            let operands = Operands(scanner: scanner)
+            guard let phase = operands.number(), let lengths = operands.array() else { return }
+            interpreter(info)?.state.dash = LineDash(lengths: lengths, phase: phase)
+        }
         CGPDFOperatorTableSetCallback(table, "gs") { scanner, info in
             guard let name = Operands(scanner: scanner).name() else { return }
             interpreter(info)?.applyGraphicsStateParameters(named: name)

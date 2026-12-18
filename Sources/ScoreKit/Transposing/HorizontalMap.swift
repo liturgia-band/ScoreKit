@@ -1,31 +1,72 @@
 import CoreGraphics
 
-/// How the start of a system is respaced to make room for a wider key signature.
+/// How a system is respaced to make room for wider key signatures.
 ///
-/// Everything from `start` up to `contentStart` (the time signature, an opening repeat sign) moves
-/// right by `shift`. The rest of the first measure, from `contentStart` up to `end`, is compressed
-/// linearly into the space that is left, so that the barline at `end` and everything after it stay
-/// where they are. Left of `start` nothing moves.
+/// The map is made of spans, stretches of the line that move while everything between them stays.
+/// A span at the start of a line or after a key change (`opening`) moves the key signature's
+/// surroundings right and compresses the measures after it, so that a later barline stays where it
+/// is. A span before a key signature at the end of a line (`closing`) compresses the measures before
+/// it, so that the final barline and the key signature move left.
 struct HorizontalMap: Equatable {
-    /// Where the moving part begins: just after the clef.
-    var start: Double
-    /// Where the compressed part begins.
-    var contentStart: Double
-    /// How far (points) everything between `start` and `contentStart` moves right.
-    var shift: Double
-    /// Where the compressed part ends, just before a barline.
-    var end: Double
-
-    /// The map that moves nothing.
-    static let identity = HorizontalMap(start: 0, contentStart: 0, shift: 0, end: 0)
-
-    var isIdentity: Bool {
-        shift <= 0
+    /// A point of a span and how far it moves right; points between two knots move by the distance
+    /// interpolated linearly between theirs.
+    struct Knot: Equatable {
+        var x: Double
+        var shift: Double
     }
 
-    /// The factor by which the compressed part shrinks.
-    var compression: Double {
-        Self.compression(from: contentStart, to: end, shift: shift)
+    /// A stretch that moves: from the first knot up to, not including, the last.
+    struct Span: Equatable {
+        var knots: [Knot]
+
+        var start: Double { knots.first?.x ?? 0 }
+        var end: Double { knots.last?.x ?? 0 }
+
+        /// Everything from `start` up to `contentStart` (the time signature, an opening repeat
+        /// sign) moves right by `shift`; the rest, up to `end`, is compressed linearly into the space
+        /// that is left, so that the barline at `end` and everything after it stay where they are.
+        static func opening(start: Double, contentStart: Double, shift: Double, end: Double) -> Span {
+            Span(knots: [Knot(x: start, shift: shift), Knot(x: contentStart, shift: shift), Knot(x: end, shift: 0)])
+        }
+
+        /// Everything from `start` up to `contentEnd` is compressed linearly so that everything from
+        /// `contentEnd` up to `end` (the final barline and what follows it) moves left by `shift`.
+        static func closing(start: Double, contentEnd: Double, shift: Double, end: Double) -> Span {
+            Span(knots: [Knot(x: start, shift: 0), Knot(x: contentEnd, shift: -shift), Knot(x: end, shift: -shift)])
+        }
+
+        /// How far `x` moves right; `nil` outside the span.
+        func displacement(at x: Double) -> Double? {
+            guard let first = knots.first, let last = knots.last, first.x <= x, x < last.x else {
+                return nil
+            }
+            for (left, right) in zip(knots, knots.dropFirst()) where left.x <= x && x < right.x {
+                return left.shift + (right.shift - left.shift) * (x - left.x) / (right.x - left.x)
+            }
+            return nil
+        }
+    }
+
+    /// The spans, left to right; none of them overlap.
+    private(set) var spans: [Span] = []
+
+    /// The map that moves nothing.
+    static let identity = HorizontalMap()
+
+    private init() {}
+
+    /// A map of the spans that move something.
+    init(spans: [Span]) {
+        self.spans = spans.filter { $0.knots.contains { $0.shift != 0 } }.sorted { $0.start < $1.start }
+    }
+
+    /// A map with one opening span (`Span.opening`), the identity when `shift` is not positive.
+    init(start: Double, contentStart: Double, shift: Double, end: Double) {
+        self.init(spans: shift > 0 ? [.opening(start: start, contentStart: contentStart, shift: shift, end: end)] : [])
+    }
+
+    var isIdentity: Bool {
+        spans.isEmpty
     }
 
     /// The factor by which `contentStart ..< end` shrinks when it has to start `shift` later.
@@ -33,25 +74,25 @@ struct HorizontalMap: Equatable {
         end > contentStart ? (end - contentStart - shift) / (end - contentStart) : 0
     }
 
-    /// Whether `x` lies in the part that moves.
+    /// Whether `x` lies in a part that moves.
     func covers(_ x: Double) -> Bool {
-        !isIdentity && x >= start && x < end
+        spans.contains { $0.start <= x && x < $0.end }
+    }
+
+    /// Where the span that `x` lies in starts; outside every span, where the next span to its right
+    /// starts, or `nil` when there is none.
+    func spanStart(at x: Double) -> Double? {
+        spans.first { x < $0.end }?.start
     }
 
     /// Where `x` ends up.
     func x(_ x: Double) -> Double {
-        guard covers(x) else {
-            return x
-        }
-        if x < contentStart {
-            return x + shift
-        }
-        return contentStart + shift + (x - contentStart) * compression
+        x + displacement(at: x)
     }
 
     /// How far `x` moves right.
     func displacement(at x: Double) -> Double {
-        self.x(x) - x
+        spans.lazy.compactMap { $0.displacement(at: x) }.first ?? 0
     }
 }
 
@@ -101,12 +142,15 @@ struct PathMove {
         guard mirror == nil, case .constant(let dx) = horizontal, case .constant(let extraDx) = extra else {
             return nil
         }
-        return CGVector(dx: dx + extraDx, dy: dy)
+        return CGVector(dx: dx + extraDx + self.dx, dy: dy)
     }
 
     var horizontal: Horizontal
     /// Added to `horizontal`: how far a flipped stem takes the beams it carries.
     var extra: Horizontal = .constant(0)
+    /// Added to both: how far a mark set anew is moved right after it was placed, as a chord
+    /// symbol is to clear its neighbour.
+    var dx = 0.0
     var dy: Double
     /// Applied first, in the original position: every point goes to the other side of this line,
     /// as far from it as it was.
@@ -131,6 +175,6 @@ struct PathMove {
         if let mirror {
             y = 2 * mirror.y(at: x) - y
         }
-        return CGPoint(x: x + horizontal.shift(at: x) + extra.shift(at: x), y: y + dy)
+        return CGPoint(x: x + horizontal.shift(at: x) + extra.shift(at: x) + dx, y: y + dy)
     }
 }

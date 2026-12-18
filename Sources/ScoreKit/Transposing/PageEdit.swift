@@ -16,19 +16,25 @@ struct PageEdit {
         /// A glyph outline that may be drawn many times, with its origin at a point.
         case shape(SharedShape, at: CGPoint)
 
-        /// The mark moved down by `dy` points.
-        func moved(dy: Double) -> Mark {
+        /// The mark moved right by `dx` and down by `dy` points.
+        func moved(dx: Double = 0, dy: Double) -> Mark {
+            func moving(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: point.x + dx, y: point.y + dy)
+            }
             switch self {
             case let .glyph(glyph, origin, size):
-                .glyph(glyph, origin: CGPoint(x: origin.x, y: origin.y + dy), size: size)
+                return .glyph(glyph, origin: moving(origin), size: size)
             case let .line(start, end, width):
-                .line(from: CGPoint(x: start.x, y: start.y + dy), to: CGPoint(x: end.x, y: end.y + dy), width: width)
+                return .line(from: moving(start), to: moving(end), width: width)
             case let .path(path, move):
-                .path(path, move: PathMove(horizontal: move.horizontal, extra: move.extra, dy: move.dy + dy, mirror: move.mirror))
+                var moved = move
+                moved.dx += dx
+                moved.dy += dy
+                return .path(path, move: moved)
             case let .chord(chord, origin, fontName, size, layout):
-                .chord(chord, origin: CGPoint(x: origin.x, y: origin.y + dy), fontName: fontName, size: size, layout: layout)
+                return .chord(chord, origin: moving(origin), fontName: fontName, size: size, layout: layout)
             case let .shape(shape, origin):
-                .shape(shape, at: CGPoint(x: origin.x, y: origin.y + dy))
+                return .shape(shape, at: moving(origin))
             }
         }
     }

@@ -31,6 +31,9 @@ public struct TranspositionWarning: Sendable, Hashable {
         /// Moved notes reach into text, dynamics or lines that stand on their own above or below
         /// a staff, and these could not move far enough without running into what lies beyond them.
         case directionsNotCleared
+        /// A tie or beam joins notes on both sides of a key change, and the two keys are transposed
+        /// by different step counts, so the notes it joins no longer stand where it can join them.
+        case keyChangeSplitsJoinedNotes
     }
 
     /// What could not be fitted.

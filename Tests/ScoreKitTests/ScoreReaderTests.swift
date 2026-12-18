@@ -79,10 +79,67 @@ import Testing
         #expect(score.diagnostics.unknownGlyphs.isEmpty)
     }
 
-    @Test(.enabled(if: Fixtures.isAvailable), arguments: [
-        "maestro-leadsheet-a", "maestro-leadsheet-b", "petrucci-leadsheet",
-        "petrucci-pianovocal", "jazz-leadsheet", "jazz-pianovocal",
-    ])
+    /// One treble staff in G major whose key changes to B♭ major after its first barline: a natural
+    /// cancels the sharp, then two flats. F5 is F♯ before the change and F♮ after it, B4 is B♭.
+    /// Transposed up a semitone, the first key becomes A♭ major and the second B major, each
+    /// spelled on its own, so the notes after the change keep their staff positions.
+    @Test func readsAndTransposesKeyChangeInsideStaff() throws {
+        // Each glyph is outlined by a box around its baseline, as a PDF outlines it.
+        func glyph(_ text: String, x: CGFloat, y: CGFloat, advance: CGFloat = 9) -> Glyph {
+            let box = CGRect(x: x, y: y - 4, width: advance, height: 8)
+            let outline = VectorPath(paint: .fill, lineWidth: 0, isClosed: true, bounds: box, segments: [.rectangle(box)])
+            return Glyph(text: text, origin: CGPoint(x: x, y: y), advance: advance, fontName: "Maestro", fontSize: 32, outline: outline)
+        }
+        func line(from: CGPoint, to: CGPoint, width: CGFloat = 0.8) -> VectorPath {
+            VectorPath(
+                paint: .stroke,
+                lineWidth: width,
+                isClosed: false,
+                bounds: CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)),
+                segments: [.line(from: from, to: to)]
+            )
+        }
+        let staffLines = (0..<5).map { line(from: CGPoint(x: 50, y: 100 + 8 * $0), to: CGPoint(x: 650, y: 100 + 8 * $0)) }
+        let barlines = [50, 250, 450, 650].map { line(from: CGPoint(x: $0, y: 100), to: CGPoint(x: $0, y: 132)) }
+        let glyphs = [
+            glyph("&", x: 55, y: 124, advance: 8),
+            glyph("#", x: 66, y: 100, advance: 6),
+            glyph("4", x: 80, y: 108),
+            glyph("4", x: 80, y: 124),
+            glyph("w", x: 120, y: 100),
+            glyph("n", x: 256, y: 100, advance: 5),
+            glyph("b", x: 262, y: 116, advance: 5),
+            glyph("b", x: 268, y: 104, advance: 5),
+            glyph("˙", x: 285, y: 116),
+            glyph("˙", x: 380, y: 100),
+            glyph("w", x: 520, y: 104),
+        ]
+        let page = PageContent(size: CGSize(width: 700, height: 300), glyphs: glyphs, paths: staffLines + barlines)
+
+        let score = try ScoreReader().read([page])
+
+        let staff = try #require(score.staves.first)
+        #expect(staff.fifths == 1)
+        #expect(staff.keyChanges.map(\.x) == [250])
+        #expect(staff.keyChanges.map(\.fifths) == [-2])
+        #expect(staff.keyChanges.first.map { $0.glyphIndices.map { staff.source.glyphs[$0].glyph.text } } == ["n", "b", "b"])
+        #expect(score.measures.map(\.fifths) == [1, -2, -2])
+        let pitches = score.measures.flatMap(\.events).compactMap { $0.note.map { "\($0.pitch.step.name)\($0.pitch.alter)" } }
+        #expect(pitches == ["F1", "B-1", "F0", "E-1"])
+
+        let plan = try #require(Transposer(score: score, pages: [page], semitones: 1).plan(ofPage: 0, musicFont: MusicFont()))
+        let transposition = try #require(plan.transpositions.first?.transposition)
+        #expect(transposition.newKey == KeySignature(fifths: -4))
+        #expect(transposition.transposition(at: 120).staffShift == -1)
+        #expect(transposition.transposition(at: 300).staffShift == 0)
+        let change = try #require(transposition.keyChangePlacements().first)
+        #expect(change.accidentals == Array(repeating: .accidentalSharp, count: 5))
+        // The five sharps are wider than the old signature: the measure after it makes room.
+        #expect(plan.respacings.first?.map.covers(285) == true)
+        #expect(plan.warnings.isEmpty)
+    }
+
+    @Test(.enabled(if: Fixtures.isAvailable), arguments: PDFContentExtractorTests.fixtureNames)
     func matchesApprovedReading(fixture: String) throws {
         let pages = try PDFContentExtractor.pages(of: Data(contentsOf: Fixtures.pdf(fixture)))
         let summary: ScoreSummary
@@ -124,6 +181,8 @@ private struct ScoreSummary: Codable, Equatable {
     var mismatches: [String] = []
     /// `U+code font ×count`.
     var unknownGlyphs: [String] = []
+    /// `staff index @barline: fifths`, for scores whose key changes.
+    var keyChanges: [String]?
 
     init(error: ScoreReadingError) {
         self.error = "\(error)"
@@ -148,6 +207,10 @@ private struct ScoreSummary: Codable, Equatable {
                 events: measure.events.map { Self.describe($0, marks: score.staves[measure.staffIndex].events[$0.staffEventIndex].marks) }
             )
         }
+        let keyChanges = score.staves.indices.flatMap { index in
+            score.staves[index].keyChanges.map { "\(index) @\(Int($0.x.rounded())): \($0.fifths)" }
+        }
+        self.keyChanges = keyChanges.isEmpty ? nil : keyChanges
         mismatches = score.diagnostics.durationMismatches.map { "\($0.measureIndex): \($0.actual) of \($0.expected)" }
         unknownGlyphs = score.diagnostics.unknownGlyphs.map { glyph in
             let codes = glyph.text.unicodeScalars.map { "U+" + String($0.value, radix: 16, uppercase: true) }

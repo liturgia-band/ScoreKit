@@ -85,6 +85,7 @@ import Testing
     static let fixtureNames = [
         "maestro-leadsheet-a", "maestro-leadsheet-b", "petrucci-leadsheet",
         "petrucci-pianovocal", "jazz-leadsheet", "jazz-pianovocal",
+        "petrucci-leadsheet-modulating", "petrucci-leadsheet-modulating-twice",
     ]
 
     /// Compares with what PyMuPDF read from the same file. Glyphs are compared as a set because

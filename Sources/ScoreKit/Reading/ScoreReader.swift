@@ -49,8 +49,9 @@ public struct ScoreReader: Sendable {
         return score
     }
 
-    /// A staff that prints no key signature keeps the one of the previous staff with the same part index.
-    /// A key signature of only naturals counts as printed: it cancels the previous key.
+    /// A staff that prints no key signature keeps the last one of the previous staff with the same
+    /// part index, which may be a key change on that staff. A key signature of only naturals counts as
+    /// printed: it cancels the previous key.
     private static func carryKeySignatures(in staves: inout [Staff]) {
         var keys: [Int: Int] = [:]
         for index in staves.indices {
@@ -59,6 +60,9 @@ public struct ScoreReader: Sendable {
                 keys[staff.partIndex] = staff.printedFifths
             }
             staves[index].fifths = keys[staff.partIndex] ?? staff.printedFifths
+            if let change = staff.keyChanges.last {
+                keys[staff.partIndex] = change.fifths
+            }
         }
     }
 

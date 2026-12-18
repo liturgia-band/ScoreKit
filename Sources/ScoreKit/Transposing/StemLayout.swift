@@ -99,16 +99,15 @@ struct StemLayout {
     }
 
     /// - Parameters:
-    ///   - staffShift: How many staff positions the notes move; positive is down.
-    ///   - offset: The same in points.
+    ///   - staffShift: How many staff positions the notes at an x move; positive is down. A group of
+    ///     stems moves as its leftmost note does.
     ///   - keeping: Stems, by index in `StaffSource.stems`, whose groups keep their direction
     ///     whatever the rule says, because turning them would run into other ink.
     ///   - isSingleVoice: Whether the staff holds a single voice between two x positions.
     init(
         staff: Staff,
         notes: [StaffEvent],
-        staffShift: Int,
-        offset: Double,
+        staffShift: (Double) -> Int,
         keeping: Set<Int> = [],
         isSingleVoice: (Double, Double) -> Bool
     ) {
@@ -154,10 +153,15 @@ struct StemLayout {
             }
         }
         let groups = Dictionary(grouping: stemOf.keys.sorted(), by: root)
+        var shifts: [Int: Int] = [:]
+        for (key, group) in groups {
+            shifts[key] = staffShift(group.flatMap { chords[$0] ?? [] }.map(\.x).min() ?? 0)
+        }
 
         // Which groups the rule turns round.
         var turning: Set<Int> = []
         for (key, group) in groups {
+            let staffShift = shifts[key] ?? 0
             let events = group.flatMap { chords[$0] ?? [] }
             let directions = Set(group.compactMap { stemOf[$0]?.isUp })
             let positions = events.compactMap(\.staffPosition)
@@ -170,6 +174,7 @@ struct StemLayout {
             }
         }
         for (key, group) in groups {
+            let offset = Double(shifts[key] ?? 0) * staff.lines.spacing / 2
             let groupBeams = beamList.filter { $0.stems.contains { group.contains($0) } }
             var flipped = false
             if turning.contains(key), let isUp = group.compactMap({ stemOf[$0]?.isUp }).first {

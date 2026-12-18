@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// Transposes a score in place: each page of the original PDF is kept, and only what changes is
-/// erased and drawn anew. Where the new notation needs more room, the start of a system is
+/// erased and drawn anew. Every key of the score is transposed by the same number of semitones,
+/// each spelled so that its new key has the fewest sharps or flats. Where the new notation needs more room, the start of a system is
 /// respaced, chord rows rise and lyrics move down; what moves is erased and drawn again from its
 /// own outline. Where that is not enough, staves move apart into the free space of the page.
 struct Transposer {
@@ -10,18 +11,30 @@ struct Transposer {
     /// The pages the score was read from; the transposer finds beams, ties, ledger lines and the
     /// outlines of glyphs among them.
     let pages: [PageContent]
-    let transposition: Transposition
+    /// How far the score is transposed; positive is up.
+    let semitones: Int
     /// The document's own designs of the symbols the transposer draws.
     let documentGlyphs: DocumentGlyphs
     /// How the document's chord symbols are set anew.
     let documentChords: DocumentChords
 
-    init(score: Score, pages: [PageContent], transposition: Transposition) {
+    init(score: Score, pages: [PageContent], semitones: Int) {
         self.score = score
         self.pages = pages
-        self.transposition = transposition
+        self.semitones = semitones
         documentGlyphs = DocumentGlyphs(pages: pages, staves: score.staves)
-        documentChords = DocumentChords(pages: pages, chords: score.staves.flatMap(\.chords), transposition: transposition)
+        documentChords = DocumentChords(
+            pages: pages,
+            chords: score.staves.flatMap(\.chords),
+            transposed: score.staves.flatMap { staff in
+                staff.chords.map { $0.symbol.transposed(by: Self.transposition(fromKey: staff.fifths(at: $0.x), by: semitones)) }
+            }
+        )
+    }
+
+    /// The transposition of a key, spelled so that the new key has the fewest sharps or flats.
+    static func transposition(fromKey fifths: Int, by semitones: Int) -> Transposition {
+        Transposition(semitones: semitones, from: KeySignature(clamping: fifths))
     }
 
     /// The PDF the score was read from, transposed, with the warnings of every page.
@@ -94,6 +107,9 @@ struct Transposer {
             if !respacing.map.isIdentity {
                 respacings.append(respacing)
             }
+            warnings += system.filter(splitsJoinedNotes).map {
+                TranspositionWarning(kind: .keyChangeSplitsJoinedNotes, pageIndex: pageIndex, staffIndex: $0)
+            }
             warnings += respacing.squeezedStaves.map {
                 TranspositionWarning(kind: .keySignatureDoesNotFit, pageIndex: pageIndex, staffIndex: $0)
             }
@@ -104,6 +120,7 @@ struct Transposer {
                     symbols: symbols,
                     map: respacing.map,
                     keySpacing: respacing.keySpacing,
+                    keyChangeSpacings: respacing.keyChangeSpacings[$0] ?? [],
                     keeping: keeping[$0] ?? []
                 ))
             }
@@ -116,7 +133,7 @@ struct Transposer {
         var chords: [Int: [ChordPlacement]] = [:]
         for (index, staffTransposition) in transpositions {
             let first = edit.marks.count
-            staffTransposition.redrawKeySignature(in: &edit)
+            staffTransposition.redrawKeySignatures(in: &edit)
             staffTransposition.apply(to: &edit)
             for drawn in edit.marks[first...] {
                 let boxes = PageEdit.inkBoxes(of: drawn.mark, musicFont: musicFont)
@@ -214,7 +231,10 @@ struct Transposer {
         // A line that starts left of the respaced span stays, and so does every line joined to it,
         // such as the sides of a frame around a section label.
         var staying = paths.filter { index in
-            extenderWords[index] == nil && maps[index].map { Double(page.paths[index].inkBounds.minX) < $0.start } ?? false
+            let bounds = page.paths[index].inkBounds
+            return extenderWords[index] == nil && maps[index].map { map in
+                map.spans.contains { Double(bounds.minX) < $0.start && Double(bounds.maxX) >= $0.start }
+            } ?? false
         }
         var stayingBoxes = staying.flatMap { page.paths[$0].segmentInkBoxes }
         while let joined = maps.keys.first(where: { index in
@@ -263,7 +283,7 @@ struct Transposer {
             }
             let shift: Double
             let framed = frames.contains { $0.contains(word.box) && $0.height < Self.frameHeight * size }
-            if Double(word.box.minX) < map.start || followsStaying || framed {
+            if Double(word.box.minX) < (map.spanStart(at: Double(word.box.midX)) ?? -.infinity) || followsStaying || framed {
                 stayingWords.append(word)
                 shift = 0
             } else {
@@ -451,18 +471,57 @@ struct Transposer {
         symbols: NotationGlyphs,
         map: HorizontalMap = .identity,
         keySpacing: Double = 1,
+        keyChangeSpacings: [Double] = [],
         keeping: Set<Int>
     ) -> StaffTransposition {
-        StaffTransposition(
+        let previous = previousStaff(ofPartAt: index)
+        let staff = score.staves[index]
+        // A key that changes at the start of the staff without a key signature at the end of the
+        // previous one announcing it is cancelled at the start.
+        let announced = previous.map { staff in staff.keyChanges.contains { staff.announces($0) } } ?? false
+        let cancelledKey = previous.map(\.closingKey).flatMap { $0 != staff.fifths && !announced ? $0 : nil }
+        return StaffTransposition(
             staffAt: index,
             of: score,
             page: page,
-            transposition: transposition,
+            semitones: semitones,
+            cancelledKey: cancelledKey,
+            clef: score.staves[...index].last { $0.partIndex == staff.partIndex && $0.clef != nil }?.clef,
             symbols: symbols,
             map: map,
             keySpacing: keySpacing,
+            keyChangeSpacings: keyChangeSpacings,
             keepingStems: keeping
         )
+    }
+
+    /// The staff before the one at `index` with the same part index, which the key carries over from.
+    private func previousStaff(ofPartAt index: Int) -> Staff? {
+        let part = score.staves[index].partIndex
+        return score.staves[..<index].last { $0.partIndex == part }
+    }
+
+    /// Whether a tie or beam on the staff, or a tie that arrives from the previous staff of its part,
+    /// joins notes in two keys whose transpositions move notes by different step counts: the notes
+    /// then no longer stand where the tie or beam can join them.
+    private func splitsJoinedNotes(staffAt index: Int) -> Bool {
+        let staff = score.staves[index]
+        func shift(_ fifths: Int) -> Int {
+            Self.transposition(fromKey: fifths, by: semitones).staffShift
+        }
+        if staff.events.contains(where: \.tie.continuesFromPreviousStaff), let previous = previousStaff(ofPartAt: index),
+           shift(previous.closingKey) != shift(staff.fifths) {
+            return true
+        }
+        for change in staff.keyChanges where !staff.announces(change) && shift(staff.fifths(at: change.x)) != shift(change.fifths) {
+            let notes = staff.events.filter { $0.staffPosition != nil }
+            let beamed = notes.flatMap(\.beams).contains { $0.leftX < change.x && change.x < $0.rightX }
+            let tied = notes.last { $0.x < change.x }?.tie.startsTie == true && notes.first { $0.x > change.x }?.tie.endsTie == true
+            if beamed || tied {
+                return true
+            }
+        }
+        return false
     }
 }
 

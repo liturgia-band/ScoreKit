@@ -3,7 +3,8 @@ struct MeasureBuilder {
     private(set) var measures: [Measure] = []
 
     /// Clef carries over from staff to staff in reading order until a staff prints a new one. The key
-    /// comes from `Staff.fifths`, which carries it over within a part.
+    /// comes from `Staff.fifths`, which carries it over within a part, and from the staff's key
+    /// changes for the measures after them.
     private var fifths = 0
     private var clef = Clef.treble
     /// The time signature in force at the start of the current system.
@@ -48,6 +49,7 @@ struct MeasureBuilder {
             guard !eventIndices.isEmpty else {
                 continue
             }
+            fifths = staff.keyChanges.last { $0.x < right - Self.barlineTolerance }?.fifths ?? staff.fifths
             let signature = timeSignatures.last { $0.x < right - Self.barlineTolerance }?.signature ?? timeSignature
             let voices = MeasureVoices(
                 events: eventIndices,

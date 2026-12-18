@@ -72,7 +72,7 @@ extension StaffTransposition {
             other.staffPosition != nil && (other.glyphIndex == event.glyphIndex
                 || (event.stem != nil && other.stem?.lineIndex == event.stem?.lineIndex))
         }
-        return chord.map { ($0.y, $0.y + offset) }
+        return chord.map { ($0.y, $0.y + offset(at: $0.x)) }
     }
 
     /// Whether y lies in a space of the staff rather than on a line.

@@ -1,4 +1,4 @@
-/// Clef and key signature at the start of a staff, and the time signatures printed on it.
+/// Clef and key signature at the start of a staff, and the key and time signatures printed on it.
 struct StaffSignatures: Sendable {
     var clef: Clef?
     /// Index into the main glyphs.
@@ -6,6 +6,8 @@ struct StaffSignatures: Sendable {
     /// Indices into the main glyphs, left to right.
     var keySignatureGlyphIndices: [Int]
     var fifths: Int
+    /// Key signatures printed after a barline, left to right.
+    var keyChanges: [KeyChange]
     /// Every time signature printed on the staff, left to right.
     var timeSignatures: [PlacedTimeSignature]
     /// Indices into the main glyphs of the digits of those time signatures, each signature top first.
@@ -20,8 +22,15 @@ struct StaffSignatures: Sendable {
     private static let keySignatureReach = 80.0
     /// Time signature digits sit on the staff, give or take this much (points).
     private static let digitTolerance = 1.0
+    /// A key change starts within this many line spacings after its barline.
+    private static let keyChangeReach = 2.5
+    /// An accidental of a note ends at most this far (points) before its notehead, on its baseline,
+    /// give or take `accidentalBaselineTolerance`, as `StaffNotes` attaches them.
+    private static let noteAccidentalReach = 11.0
+    private static let accidentalBaselineTolerance = 1.2
 
-    init(main: [PlacedGlyph], staff: StaffLines) {
+    /// - Parameter barlines: The barline positions of the staff, left to right.
+    init(main: [PlacedGlyph], staff: StaffLines, barlines: [Double]) {
         let byX = main.indices.stableSorted(on: { main[$0].x })
 
         clefGlyphIndex = byX.first { index in
@@ -41,9 +50,8 @@ struct StaffSignatures: Sendable {
             }
         }
         keySignatureGlyphIndices = keySignature
-        fifths = keySignature.reduce(0) { sum, index in
-            if case .accidental(let alter) = main[index].symbol { sum + alter.signum() } else { sum }
-        }
+        fifths = Self.fifths(of: keySignature, in: main)
+        keyChanges = Self.keyChanges(in: main, byX: byX, staff: staff, barlines: barlines, startKey: Set(keySignature))
 
         let middleLine = staff.top + 2 * staff.spacing
         let digits = main.indices.filter { index in
@@ -75,6 +83,61 @@ struct StaffSignatures: Sendable {
         }
         timeSignatures = placed.stableSorted(on: \.x)
         timeSignatureGlyphIndices = digitIndices
+    }
+
+    /// Sharps (positive) or flats (negative) of a key signature: naturals count for nothing.
+    private static func fifths(of accidentals: [Int], in main: [PlacedGlyph]) -> Int {
+        accidentals.reduce(0) { sum, index in
+            if case .accidental(let alter) = main[index].symbol { sum + alter.signum() } else { sum }
+        }
+    }
+
+    /// The key signatures that follow a barline: runs of accidentals that start just after it, each
+    /// within a key signature step of the one before, none of them the accidental of a note, whose
+    /// sharps or flats stand where a key signature puts them for one of the clefs. Naturals in the run
+    /// cancel the old key.
+    private static func keyChanges(
+        in main: [PlacedGlyph],
+        byX: [Int],
+        staff: StaffLines,
+        barlines: [Double],
+        startKey: Set<Int>
+    ) -> [KeyChange] {
+        let noteheads = main.filter { if case .notehead = $0.symbol { true } else { false } }
+        let candidates = byX.filter { index in
+            let glyph = main[index]
+            return glyph.isAccidental && !startKey.contains(index) && !noteheads.contains { head in
+                abs(head.y - glyph.y) < accidentalBaselineTolerance && 0 < head.x - glyph.x && head.x - glyph.x < noteAccidentalReach
+            }
+        }
+        var changes: [KeyChange] = []
+        for barline in barlines {
+            var run: [Int] = []
+            var lastX = barline
+            for index in candidates where main[index].x > lastX {
+                let x = main[index].x
+                guard run.isEmpty ? x - barline < keyChangeReach * staff.spacing : x - lastX < keySignatureStep else {
+                    break
+                }
+                run.append(index)
+                lastX = x
+            }
+            guard !run.isEmpty, !changes.contains(where: { $0.glyphIndices.contains(run[0]) }) else {
+                continue
+            }
+            let altering = run.filter { if case .accidental(let alter) = main[$0].symbol { alter != 0 } else { false } }
+            let fifths = Self.fifths(of: altering, in: main)
+            guard abs(fifths) == altering.count, altering.count <= 7 else {
+                continue
+            }
+            let positions = altering.map { ((main[$0].y - staff.top) / (staff.spacing / 2)).roundedToEvenInteger }
+            let key = KeySignature(fifths: fifths)
+            guard [Clef.treble, .alto, .bass].contains(where: { key.accidentalPositions(for: $0) == positions }) else {
+                continue
+            }
+            changes.append(KeyChange(x: barline, fifths: fifths, glyphIndices: run))
+        }
+        return changes
     }
 
     /// The time signature printed at the start of the staff, before `firstEventX`.

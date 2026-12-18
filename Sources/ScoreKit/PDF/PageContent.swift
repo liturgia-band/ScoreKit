@@ -105,6 +105,8 @@ public struct VectorPath: Sendable, Codable, Equatable {
     /// The colour of the stroke for a stroked path, of the fill otherwise; `nil` when the page uses
     /// a colour space the extractor does not follow.
     public var color: InkColor?
+    /// The dash pattern of the stroke; `nil` for a solid line.
+    var dash: LineDash?
 
     /// Creates a painted path.
     public init(paint: Paint, lineWidth: CGFloat, isClosed: Bool, bounds: CGRect, segments: [Segment], color: InkColor? = .black) {
@@ -114,6 +116,34 @@ public struct VectorPath: Sendable, Codable, Equatable {
         self.bounds = bounds
         self.segments = segments
         self.color = color
+    }
+}
+
+/// The dash pattern of a stroke (ISO 32000-1, 8.4.3.6): alternating lengths of dashes and gaps,
+/// and how far into the pattern the stroke starts, in points.
+struct LineDash: Sendable, Codable, Equatable {
+    var lengths: [Double]
+    var phase: Double
+
+    /// The pattern of a `d` operator or a `D` entry, or nil for a solid line: an empty array, or
+    /// lengths that are all zero.
+    init?(lengths array: PDFArray, phase: Double) {
+        let lengths = (0..<array.count).compactMap { array.number(at: $0) }
+        guard lengths.contains(where: { $0 > 0 }), lengths.allSatisfy({ $0 >= 0 }) else {
+            return nil
+        }
+        self.lengths = lengths
+        self.phase = phase
+    }
+
+    private init(lengths: [Double], phase: Double) {
+        self.lengths = lengths
+        self.phase = phase
+    }
+
+    /// The pattern with every length multiplied by `factor`.
+    func scaled(by factor: Double) -> LineDash {
+        LineDash(lengths: lengths.map { $0 * factor }, phase: phase * factor)
     }
 }
 

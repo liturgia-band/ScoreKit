@@ -68,6 +68,9 @@ final class ContentStreamInterpreter {
         if let lineWidth = parameters.number("LW") {
             state.lineWidth = lineWidth
         }
+        if let dash = parameters.array("D"), let lengths = dash.array(at: 0), let phase = dash.number(at: 1) {
+            state.dash = LineDash(lengths: lengths, phase: phase)
+        }
         if let font = parameters.array("Font"), let dictionary = font.dictionary(at: 0), let size = font.number(at: 1) {
             state.text.font = self.font(for: dictionary)
             state.text.fontSize = size
@@ -135,11 +138,11 @@ final class ContentStreamInterpreter {
         }
         if fill {
             let trace = PathTracer(elements: path.elements, transform: state.transform, isStroke: false)
-            append(trace, paint: .fill, lineWidth: 0, color: state.fillColor)
+            append(trace, paint: .fill, lineWidth: 0, color: state.fillColor, dash: nil)
         }
         if stroke {
             let trace = PathTracer(elements: path.elements, transform: state.transform, isStroke: true)
-            append(trace, paint: .stroke, lineWidth: state.lineWidth * strokeScale, color: state.strokeColor)
+            append(trace, paint: .stroke, lineWidth: state.lineWidth * strokeScale, color: state.strokeColor, dash: state.dash?.scaled(by: strokeScale))
         }
         path.removeAll()
     }
@@ -161,23 +164,26 @@ final class ContentStreamInterpreter {
         return 1
     }
 
-    private func append(_ trace: PathTracer, paint: VectorPath.Paint, lineWidth: Double, color: InkColor?) {
+    private func append(_ trace: PathTracer, paint: VectorPath.Paint, lineWidth: Double, color: InkColor?, dash: LineDash?) {
         guard !trace.segments.isEmpty else { return }
         // A stroke of exactly the segments just filled is one fill-and-stroke path, whether it
         // came from `B` or from separate `f` and `S` operators.
         if paint == .stroke, let previous = paths.last, previous.paint == .fill, previous.segments == trace.segments {
             paths[paths.count - 1].paint = .fillAndStroke
             paths[paths.count - 1].lineWidth = lineWidth
+            paths[paths.count - 1].dash = dash
             return
         }
-        paths.append(VectorPath(
+        var path = VectorPath(
             paint: paint,
             lineWidth: lineWidth,
             isClosed: trace.isClosed,
             bounds: trace.pathBounds,
             segments: trace.segments,
             color: color
-        ))
+        )
+        path.dash = dash
+        paths.append(path)
     }
 
     // MARK: Resources

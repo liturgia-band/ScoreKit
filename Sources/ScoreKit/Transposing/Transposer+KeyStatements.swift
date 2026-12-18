@@ -14,7 +14,9 @@ extension Transposer {
         }
         let glyphs = page.glyphs
         let letter = glyphs[first]
-        let note = statement.note.transposed(by: transposition)
+        // The statement names the key of its page: that of the first staff on it.
+        let key = score.staves.first { $0.pageIndex == statement.pageIndex }?.fifths ?? score.staves.first?.fifths ?? 0
+        let note = statement.note.transposed(by: Self.transposition(fromKey: key, by: semitones))
         let oldEnd = Double(glyphs[last].outline?.bounds.maxX ?? glyphs[last].origin.x + glyphs[last].advance)
         let x = Double(letter.origin.x)
         let growth = Self.inkEnd(of: note, like: letter, at: x, chords: chords, musicFont: musicFont) - oldEnd

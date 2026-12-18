@@ -61,8 +61,11 @@ struct PageItems: Sendable {
 
     /// Lines straighter than this (in points) count as exactly horizontal or vertical.
     private static let straightnessTolerance = 0.3
-    /// A staff line is longer than this; shorter horizontal strokes are ledger lines and the like.
-    private static let minimumStaffLineLength = 150.0
+    /// A staff line is longer than this, as a short staff of one measure at the end of a piece is;
+    /// shorter horizontal strokes are ledger lines and the like.
+    private static let minimumStaffLineLength = 60.0
+    /// Strokes longer than this are no beams.
+    private static let maximumBeamLength = 150.0
     /// Beams are wider than this, which keeps flags and accent wedges out.
     private static let minimumBeamWidth = 2.5
     /// A beam drawn as a filled rectangle is at least this thick (points); ledger lines are thinner.
@@ -126,7 +129,11 @@ struct PageItems: Sendable {
             }
             if abs(ay - by) < Self.straightnessTolerance && length > Self.minimumStaffLineLength {
                 horizontalLines.append(HorizontalLine(y: ay, left: min(ax, bx), right: max(ax, bx), lineWidth: lineWidth))
-            } else if abs(ay - by) < Self.straightnessTolerance && length > Self.straightnessTolerance && path.segments.count == 1 {
+            }
+            if abs(ay - by) < Self.straightnessTolerance && length > Self.maximumBeamLength {
+                continue
+            }
+            if abs(ay - by) < Self.straightnessTolerance && length > Self.straightnessTolerance && path.segments.count == 1 {
                 shortHorizontalLines.append(HorizontalLine(
                     y: ay, left: min(ax, bx), right: max(ax, bx), lineWidth: lineWidth, pathIndex: pathIndex
                 ))
@@ -140,7 +147,7 @@ struct PageItems: Sendable {
                     segmentIndex: segmentIndex
                 ))
             } else if lineWidth > Self.minimumStrokedBeamThickness
-                && Self.minimumBeamWidth < length && length < Self.minimumStaffLineLength {
+                && Self.minimumBeamWidth < length && length < Self.maximumBeamLength {
                 let (leftX, leftY, rightX, rightY) = ax < bx ? (ax, ay, bx, by) : (bx, by, ax, ay)
                 beams.append(Beam(leftX: leftX, rightX: rightX, leftY: leftY, rightY: rightY, thickness: lineWidth, pathIndex: pathIndex))
             }
@@ -235,7 +242,7 @@ struct PageItems: Sendable {
             return nil
         }
         let width = beam.rightX - beam.leftX
-        guard minimumBeamWidth <= width, width < minimumStaffLineLength,
+        guard minimumBeamWidth <= width, width < maximumBeamLength,
               minimumFilledBeamThickness <= beam.thickness, beam.thickness < width else {
             return nil
         }

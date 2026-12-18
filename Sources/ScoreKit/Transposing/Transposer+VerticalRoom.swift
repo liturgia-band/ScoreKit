@@ -57,7 +57,7 @@ extension Transposer {
             guard let score = try? ScoreReader().read(movedPages) else {
                 break
             }
-            let moved = Transposer(score: score, pages: movedPages, transposition: transposition)
+            let moved = Transposer(score: score, pages: movedPages, semitones: semitones)
             guard let movedPlan = moved.plan(ofPage: pageIndex, musicFont: musicFont) else {
                 break
             }

@@ -36,10 +36,10 @@ struct PlanSummary: Codable, Equatable {
                     "staff \(index): x \(Self.format(stem.x)), \(Self.format(stem.top))-\(Self.format(stem.bottom)), \(stem.isUp ? "up" : "down")"
                 }
             }
-            let respaced = plan.respacings.map { respacing in
-                let map = respacing.map
-                return "y \(Self.format(respacing.top))-\(Self.format(respacing.bottom)): x \(Self.format(map.start))-\(Self.format(map.end)), "
-                    + "content from \(Self.format(map.contentStart)) shifted \(Self.format(map.shift))"
+            let respaced = plan.respacings.flatMap { respacing in
+                respacing.map.spans.map { span in
+                    "y \(Self.format(respacing.top))-\(Self.format(respacing.bottom)): " + Self.describe(span)
+                }
             }
             let rows = plan.rows.raises.map { "staff \($0.key): chords up \(Self.format($0.value))" }
                 + plan.rows.drops.map { "staff \($0.key): lyrics down \(Self.format($0.value))" }
@@ -78,6 +78,16 @@ struct PlanSummary: Codable, Equatable {
             let name = shape.key.split(separator: " ").first.map(String.init) ?? ""
             return (symbolNames.contains(name) ? "document \(name)" : "outline in \(name)", point(origin))
         }
+    }
+
+    /// A span that opens a line as `x start-end, content from contentStart shifted shift`, any other
+    /// as its knots.
+    private static func describe(_ span: HorizontalMap.Span) -> String {
+        let knots = span.knots
+        if knots.count == 3, knots[0].shift == knots[1].shift, knots[2].shift == 0 {
+            return "x \(format(knots[0].x))-\(format(knots[2].x)), content from \(format(knots[1].x)) shifted \(format(knots[0].shift))"
+        }
+        return "knots " + knots.map { "\(format($0.x)) by \(format($0.shift))" }.joined(separator: ", ")
     }
 
     private static func format(_ value: CGFloat) -> String {

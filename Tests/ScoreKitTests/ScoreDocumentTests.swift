@@ -28,7 +28,8 @@ import Testing
 
     /// Fixtures and transpositions whose plans are kept as approved snapshots: stems turned in
     /// lead sheets and in the vocal staff of a piano score, lines respaced for a wider key
-    /// signature, chord rows raised and lyrics lowered.
+    /// signature, chord rows raised and lyrics lowered, and keys that change at the end of a line,
+    /// once into a key with sharps and once into one without any.
     static let snapshotCases: [(fixture: String, semitones: Int)] = [
         ("maestro-leadsheet-a", 4),
         ("maestro-leadsheet-a", -2),
@@ -43,6 +44,8 @@ import Testing
         ("jazz-pianovocal", -2),
         ("petrucci-pianovocal", -2),
         ("petrucci-pianovocal", 3),
+        ("petrucci-leadsheet-modulating", 2),
+        ("petrucci-leadsheet-modulating-twice", -2),
     ]
 
     /// Transposes a fixture and compares what the transposer plans for every page with the approved
@@ -83,11 +86,7 @@ import Testing
         #expect(try pageSizes(of: result.pdf) == originalSizes)
         #expect(result.warnings.isEmpty, "\(result.warnings)")
 
-        let transposer = Transposer(
-            score: document.score,
-            pages: document.pages,
-            transposition: Transposition(semitones: semitones, from: document.keySignature)
-        )
+        let transposer = Transposer(score: document.score, pages: document.pages, semitones: semitones)
         let musicFont = try MusicFont()
         let plans = try document.pages.indices.map { index in
             try #require(transposer.layout(ofPage: index, musicFont: musicFont)).plan

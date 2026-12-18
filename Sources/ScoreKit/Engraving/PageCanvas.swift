@@ -132,6 +132,9 @@ final class PageCanvas {
         context.setStrokeColor(color)
         context.setLineWidth(path.lineWidth > 0 ? path.lineWidth : PageEdit.defaultLineWidth)
         context.setLineCap(.butt)
+        if let dash = path.dash {
+            context.setLineDash(phase: dash.phase, lengths: dash.lengths.map { CGFloat($0) })
+        }
         context.addPath(path.cgPath(moved: move, closesSubpaths: path.paint != .stroke || path.isClosed))
         switch path.paint {
         case .fill: context.fillPath()

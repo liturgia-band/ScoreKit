@@ -64,8 +64,8 @@ struct DocumentChords: Sendable {
     /// - Parameters:
     ///   - pages: Every page of the document, whose glyphs give the outlines of letters and accidentals.
     ///   - chords: Every chord symbol of the document.
-    ///   - transposition: The transposition the symbols are set for.
-    init(pages: [PageContent], chords: [PlacedChord], transposition: Transposition) {
+    ///   - transposed: Parallel to `chords`: each symbol as it is set anew.
+    init(pages: [PageContent], chords: [PlacedChord], transposed: [ChordSymbol]) {
         for glyph in pages.flatMap(\.glyphs) {
             guard let model = DocumentGlyphs.Model(glyph) else {
                 continue
@@ -127,8 +127,8 @@ struct DocumentChords: Sendable {
             )
         }
         self.layout = layout
-        usesDocumentOutlines = parsedAll && zip(chords, allParts).allSatisfy { chord, parts in
-            let symbol = chord.symbol.transposed(by: transposition)
+        usesDocumentOutlines = parsedAll && zip(zip(chords, transposed), allParts).allSatisfy { chordAndSymbol, parts in
+            let (chord, symbol) = chordAndSymbol
             let notes = [(symbol.root, parts.root)] + zip([symbol.bass].compactMap { $0 }, [parts.bass].compactMap { $0 })
             return notes.allSatisfy { note, original in
                 let face = chord.glyphs[original.letter].fontName

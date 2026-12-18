@@ -18,9 +18,13 @@ public struct Staff: Sendable, Equatable {
     public var clef: Clef?
     /// Sharps (positive) or flats (negative) in the key signature printed on this staff.
     public var printedFifths: Int
-    /// The key signature in force on this staff: the printed one, or, when the staff prints none,
-    /// the one of the previous staff with the same part index.
+    /// The key signature in force at the start of this staff: the printed one, or, when the staff
+    /// prints none, the last one of the previous staff with the same part index, a key change on that
+    /// staff included.
     public var fifths: Int
+    /// Key signatures printed after a barline, left to right: a change of key inside the staff, or one
+    /// after its last barline that announces the key of the next staff.
+    public var keyChanges: [KeyChange] = []
     /// The time signature printed at the start of this staff, before its first note or rest, if any.
     public var timeSignature: TimeSignature?
     /// Every time signature printed on this staff, left to right, the one at its start included. A
@@ -94,6 +98,18 @@ public struct PlacedTimeSignature: Sendable, Equatable {
     public var signature: TimeSignature
 }
 
+/// A key signature printed after a barline, where the key changes.
+public struct KeyChange: Sendable, Equatable {
+    /// x of the barline the signature follows: the new key holds from there on. A change after the
+    /// last barline of a staff announces the key of the next staff.
+    public var x: Double
+    /// Sharps (positive) or flats (negative) of the new key; 0 for a signature of naturals only.
+    public var fifths: Int
+    /// Indices into `StaffSource.glyphs` of its accidentals, left to right, naturals that cancel the
+    /// old key included.
+    public var glyphIndices: [Int]
+}
+
 /// A chord symbol above a staff.
 public struct PlacedChord: Sendable, Equatable {
     /// The parsed symbol.
@@ -110,6 +126,28 @@ public struct PlacedChord: Sendable, Equatable {
     var pageGlyphIndices: [Int]
     /// For a bass note printed under the rest of the symbol, how.
     var stack: ChordStack?
+
+    /// The ink box of the whole symbol on the page, a stacked bass note and its bar included.
+    public var bounds: CGRect {
+        let bar = stack?.bar.map { line in
+            CGRect(x: line.left, y: line.y - line.lineWidth / 2, width: line.right - line.left, height: line.lineWidth)
+        }
+        return (glyphs.compactMap(\.inkBox) + [bar].compactMap(\.self)).reduce(CGRect.null) { $0.union($1) }
+    }
+}
+
+extension Glyph {
+    /// The box of the glyph's outline; for a glyph without one, its advance from the baseline up
+    /// to its ascent and down to its descent, taken as 0.8 and 0.2 of the font size. Nil for a space.
+    var inkBox: CGRect? {
+        if let outline {
+            return outline.bounds
+        }
+        guard !text.allSatisfy(\.isWhitespace) else {
+            return nil
+        }
+        return CGRect(x: origin.x, y: origin.y - 0.8 * fontSize, width: advance, height: fontSize)
+    }
 }
 
 /// A chord symbol printed in two rows, the bass note under the root and suffix, usually with a bar

@@ -73,6 +73,7 @@ ScoreKit makes room when transposed notes need it. When the page has no room lef
 | `chordsNotCleared` | Notes reach into the chord symbols above the staff. |
 | `lyricsNotCleared` | Notes reach into the lyrics below the staff. |
 | `directionsNotCleared` | Notes reach into dynamics or text standing on its own next to the staff. |
+| `keyChangeSplitsJoinedNotes` | A tie or beam crosses a key change, and the two keys move its notes by a different number of steps. |
 
 ### The score
 
@@ -80,6 +81,7 @@ ScoreKit makes room when transposed notes need it. When the page has no room lef
 
 - A `Measure` has its key and time signature, its `events` (notes and rests with onset, duration, voice, pitch and lyric syllable), its `chords` with their onsets, and its section label, volta and repeat signs.
 - A `Staff` has the same content as it is placed on the page, in PDF points.
+- `Staff.chords` gives each chord symbol with its `bounds` on the page.
 - `diagnostics.durationMismatches` lists the measures whose note lengths do not add up to the time signature, and `diagnostics.unknownGlyphs` the music glyphs the reader did not recognise. Use them to judge how well a sheet was read.
 
 Onsets and durations are a `Fraction` of a whole note.
@@ -97,6 +99,7 @@ ChordSymbol("Bbm7/Db")?.transposed(by: toG)  // Am7/C
 
 - Lead sheets and piano-vocal scores, with any number of staves per system.
 - Treble, bass and alto clefs, key signatures, time signatures including changes within a line, and pickup measures.
+- Key changes: a key signature after a barline within a line, or at the end of a line to announce the key of the next, with the naturals that cancel the old key.
 - Notes and rests with their durations, accidentals, augmentation dots, stems, beams, flags and ties, also across a line break. Cue-size notes, rhythm slashes and two voices on one staff.
 - Marks on a note: staccato, tenuto, accent, marcato, fermata and breath mark.
 - Chord symbols with their position in the measure, including slash chords stacked over a bar.
@@ -110,6 +113,7 @@ The reader knows the glyph layout of Maestro, the music font of Finale, and of t
 - Accidentals are decided again for each measure in the new key.
 - New noteheads, accidentals and flags reuse the glyphs of the document. [Bravura](https://github.com/steinbergmedia/bravura) supplies a symbol only when the document has none.
 - The key signature is set again. If it needs more room, the first measure of the line is moved right and compressed.
+- In a piece that changes key, each key is transposed on its own. Key changes are set again where they stand, also at the end of a line, and make room the same way. Naturals cancel the old key when the new one has fewer sharps or flats of the same kind, or none. A key that becomes C major prints no signature; one that leaves C major gets its signature on the first line it applies to.
 - Chord symbols are transposed and set with the letters the document already prints. If a letter is missing, the closest installed typeface is used. A printed key such as "Key: E" is rewritten.
 - A chord row moves up when notes rise into it, and lyrics move down when notes descend into them. If the staves of a system then stand too close, they move apart into free space on the same page.
 - Clefs, time signatures, rests, barlines, measure numbers and titles stay as the original drew them.

@@ -5,6 +5,8 @@ struct GraphicsState {
     /// User space to page space (top-left origin, y down), including the page transform.
     var transform: CGAffineTransform
     var lineWidth: Double = 1
+    /// The dash pattern of strokes, in user space; `nil` for solid lines.
+    var dash: LineDash?
     var text = TextState()
     /// Colours for filling and stroking; `nil` in a colour space the extractor does not follow.
     var fillColor: InkColor? = .black

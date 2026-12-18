@@ -181,7 +181,7 @@ struct StaffReading: Sendable {
         let glyphs = StaffGlyphs(page: items, staff: lines, band: band)
         let main = glyphs.main
         let barlines = StaffBarlines(staff: lines, page: items, staves: staves)
-        let signatures = StaffSignatures(main: main, staff: lines)
+        let signatures = StaffSignatures(main: main, staff: lines, barlines: barlines.positions)
         let repeats = RepeatDots(main: main, staff: lines, thickLinePositions: barlines.thickLinePositions)
         let notes = StaffNotes(
             main: main,
@@ -214,6 +214,7 @@ struct StaffReading: Sendable {
             clef: signatures.clef,
             printedFifths: signatures.fifths,
             fifths: signatures.fifths,
+            keyChanges: signatures.keyChanges,
             timeSignature: signatures.timeSignature(before: notes.events.first?.x ?? lines.right),
             timeSignatures: signatures.timeSignatures,
             printedMeasureNumber: below.printedMeasureNumber,

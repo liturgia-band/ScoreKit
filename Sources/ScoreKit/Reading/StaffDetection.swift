@@ -17,10 +17,14 @@ struct PageStaves: Sendable {
 
     /// Runs of five equally spaced horizontal lines, top to bottom.
     private static func detect(in lines: [HorizontalLine]) -> [StaffLines] {
-        // Lines are grouped by y rounded to hundredths; when several share a y, the last one sets the extent.
+        // Lines are grouped by y rounded to hundredths; when several share a y, the longest sets the
+        // extent, and of equally long ones the last.
         var extents: [Double: HorizontalLine] = [:]
         for line in lines {
-            extents[line.y.roundedToHundredths] = line
+            let y = line.y.roundedToHundredths
+            if extents[y].map({ $0.right - $0.left <= line.right - line.left }) ?? true {
+                extents[y] = line
+            }
         }
         let ys = extents.keys.sorted()
         var staves: [StaffLines] = []

@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// The moved notes: noteheads, flags, accidentals decided anew per measure, augmentation dots and
-/// ledger lines; and the new key signature.
+/// ledger lines; and the new key signatures.
 extension StaffTransposition {
     /// Without an original accidental, a new one ends this many line spacings before the notehead.
     private static let accidentalGap = 0.2
@@ -28,12 +28,17 @@ extension StaffTransposition {
         moveDots(chords: chords, in: &edit)
         var ledgerLines: Set<LedgerLine> = []
         for measure in measures {
-            var accidentals = MeasureAccidentals(key: newKey)
+            // A measure is in one key: the one in force at its first note.
+            let transposition = transposition(at: measure.first?.event.x ?? lines.left)
+            var accidentals = MeasureAccidentals(
+                key: KeySignature(clamping: staff.fifths(at: measure.first?.event.x ?? lines.left)).transposed(by: transposition)
+            )
             for note in measure {
                 guard let position = note.event.staffPosition, case .notehead(let notehead) = note.event.symbol else {
                     continue
                 }
                 let newPosition = position + transposition.staffShift
+                let offset = Double(transposition.staffShift) * spacing / 2
                 let y = note.event.y + offset
                 let dx = horizontalShift(of: note.event)
                 let head = glyphs[note.event.glyphIndex]
@@ -93,11 +98,13 @@ extension StaffTransposition {
             } else if let span = event.beams.lazy.compactMap({ stemLayout.beamSpans[$0.pathIndex] }).first {
                 dy = wholeSpaces(span.dy, roundingUp: span.geometry.centerY(at: centerX) > box.midY)
             } else if isDisplacedForVoice(event) {
-                dy = wholeSpaces(offset, roundingUp: event.y < middle)
+                dy = wholeSpaces(offset(at: event.x), roundingUp: event.y < middle)
             }
             // A rest of one voice steps by whole spaces away from the moved heads of another that
             // come into it, to the side it stands on.
-            let heads = notes.map(\.event).map { inkBox(of: glyphs[$0.glyphIndex]).offsetBy(dx: headShift(of: $0) - map.displacement(at: centerX), dy: offset) }
+            let heads = notes.map(\.event).map { head in
+                inkBox(of: glyphs[head.glyphIndex]).offsetBy(dx: headShift(of: head) - map.displacement(at: centerX), dy: offset(at: head.x))
+            }
             var steps = 0
             while steps < Self.maximumRestSteps,
                   let head = heads.first(where: { $0.intersects(box.offsetBy(dx: 0, dy: dy).insetBy(dx: 0, dy: -clearance)) }) {
@@ -204,7 +211,7 @@ extension StaffTransposition {
             }
         }
         func newPositions(of chord: [StaffEvent]) -> [Int] {
-            chord.compactMap(\.staffPosition).map { $0 + transposition.staffShift }
+            chord.compactMap { event in event.staffPosition.map { $0 + transposition(at: event.x).staffShift } }
         }
         // The dots of notes in spaces stay in their spaces; those of notes on lines keep clear of them,
         // in other chords of the column too, as in two voices.
@@ -276,7 +283,7 @@ extension StaffTransposition {
             if !planned.isFlipped {
                 // The flag hangs from the tip, which may have moved further than the notes.
                 let line = staff.source.stems.indices.contains(stem.lineIndex) ? staff.source.stems[stem.lineIndex] : nil
-                let originalTip = line.map { stem.isUp ? $0.top : $0.bottom } ?? planned.tip - offset
+                let originalTip = line.map { stem.isUp ? $0.top : $0.bottom } ?? planned.tip - offset(at: stem.x)
                 move(glyph, by: PathMove(dx: dx, dy: planned.tip - originalTip), in: &edit) {
                     SMuFLGlyph.flag(count: count, stemUp: stemUp ?? stem.isUp) ?? .flag8thUp
                 }
@@ -293,18 +300,40 @@ extension StaffTransposition {
 
     /// Where the accidentals of a new key signature go.
     struct KeySignaturePlacement {
-        var accidental: SMuFLGlyph
+        /// The accidentals, naturals that cancel the old key first, in writing order.
+        var accidentals: [SMuFLGlyph]
+        /// Parallel to `accidentals`.
         var origins: [CGPoint]
         /// Where the old key signature, or the clef of a staff that printed none, ended.
         var oldEnd: Double
-        /// Where the new one ends: the right edge of its last accidental.
+        /// Where the new one ends: the right edge of its last accidental, or where it starts when it
+        /// has none.
         var end: Double
         /// The line spacing of the staff.
         var lineSpacing: Double
+        /// Indices into `StaffSource.glyphs` of the old key signature's accidentals.
+        var oldGlyphIndices: [Int]
     }
 
-    /// The transposed key signature, where the old one started or, on a staff that printed none,
-    /// just after the clef; `nil` when the key stays the same or the start of the staff is unknown.
+    /// The staff positions of the naturals with which a new key signature cancels an old one: those
+    /// of the old key's accidentals that the new key drops, when the new key has accidentals of the
+    /// same kind or none at all. Between sharps and flats the new signature says enough by itself.
+    static func cancellingPositions(from old: KeySignature, to new: KeySignature, clef: Clef) -> [Int] {
+        guard new.fifths == 0 || new.fifths.signum() == old.fifths.signum() else {
+            return []
+        }
+        return Array(old.accidentalPositions(for: clef).dropFirst(abs(new.fifths)))
+    }
+
+    /// The new key that an original key of this staff is transposed to.
+    func transposedKey(_ fifths: Int) -> KeySignature {
+        let key = KeySignature(clamping: fifths)
+        return key.transposed(by: Transposition(semitones: semitones, from: key))
+    }
+
+    /// The transposed key signature at the start of the staff, where the old one started or, on a
+    /// staff that printed none, just after the clef; `nil` when the key stays the same or the start
+    /// of the staff is unknown.
     ///
     /// - Parameter spacing: The distance between accidentals as a share of the usual one.
     func keySignaturePlacement(spacing scale: Double = 1) -> KeySignaturePlacement? {
@@ -324,27 +353,80 @@ extension StaffTransposition {
             // Without clef or key signature the start of the staff is unknown, so no key is drawn.
             return nil
         }
-        let accidental: SMuFLGlyph = newKey.fifths > 0 ? .accidentalSharp : .accidentalFlat
-        let distance = (newKey.fifths > 0 ? Self.sharpDistance : 1) * spacing * scale
-        let origins = newKey.accidentalPositions(for: staff.clef ?? .treble).enumerated().map { index, position in
-            CGPoint(x: start + Double(index) * distance, y: lines.y(ofStaffPosition: position))
-        }
-        let end = origins.last.map { symbols.inkBox(of: accidental, at: $0, size: symbolSize).maxX } ?? start
-        return KeySignaturePlacement(accidental: accidental, origins: origins, oldEnd: oldEnd, end: end, lineSpacing: spacing)
+        return placement(
+            of: newKey,
+            cancelling: cancelledKey.map(transposedKey),
+            at: start,
+            oldEnd: oldEnd,
+            replacing: source.keySignatureGlyphIndices,
+            spacing: scale
+        )
     }
 
-    /// Erases the old key signature and draws the new one. Nothing changes when the key stays the same.
-    func redrawKeySignature(in edit: inout PageEdit) {
-        let source = staff.source
-        guard let placement = keySignaturePlacement(spacing: keySpacing) else {
-            return
+    /// The transposed key changes, in the order of `Staff.keyChanges`, each where the old one
+    /// started: a change inside the staff stays where it was, while one after the last barline moves
+    /// with that barline.
+    func keyChangePlacements() -> [KeySignaturePlacement] {
+        staff.keyChanges.enumerated().compactMap { index, change in
+            guard let first = change.glyphIndices.first else {
+                return nil
+            }
+            let x = glyphs[first].x
+            let start = x + (staff.announces(change) ? map.displacement(at: x) : 0)
+            return placement(
+                of: transposedKey(change.fifths),
+                cancelling: transposedKey(staff.fifths(at: change.x)),
+                at: start,
+                oldEnd: change.glyphIndices.map { inkBox(of: glyphs[$0]).maxX }.max() ?? x,
+                replacing: change.glyphIndices,
+                spacing: keyChangeSpacings.indices.contains(index) ? keyChangeSpacings[index] : 1
+            )
         }
-        for index in source.keySignatureGlyphIndices {
-            erase(glyphs[index], in: &edit)
+    }
+
+    /// A key signature from `start`: naturals that cancel `old` (`cancellingPositions`), then the
+    /// sharps or flats of `key`.
+    private func placement(
+        of key: KeySignature,
+        cancelling old: KeySignature?,
+        at start: Double,
+        oldEnd: Double,
+        replacing oldGlyphs: [Int],
+        spacing scale: Double
+    ) -> KeySignaturePlacement {
+        let naturals = old.map { Self.cancellingPositions(from: $0, to: key, clef: clef) } ?? []
+        let accidental: SMuFLGlyph = key.fifths > 0 ? .accidentalSharp : .accidentalFlat
+        let written = naturals.map { (SMuFLGlyph.accidentalNatural, $0) } + key.accidentalPositions(for: clef).map { (accidental, $0) }
+        var origins: [CGPoint] = []
+        var x = start
+        for (symbol, position) in written {
+            origins.append(CGPoint(x: x, y: lines.y(ofStaffPosition: position)))
+            x += (symbol == .accidentalFlat ? 1 : Self.sharpDistance) * spacing * scale
         }
-        edit.ink = (source.keySignatureGlyphIndices.first ?? source.clefGlyphIndex).map { glyphs[$0].glyph.color } ?? glyphs.first?.glyph.color
-        for origin in placement.origins {
-            edit.draw(symbols.mark(placement.accidental, at: origin, size: symbolSize, ink: edit.ink))
+        let end = zip(written, origins).map { symbols.inkBox(of: $0.0, at: $1, size: symbolSize).maxX }.last ?? start
+        return KeySignaturePlacement(
+            accidentals: written.map(\.0),
+            origins: origins,
+            oldEnd: oldEnd,
+            end: end,
+            lineSpacing: spacing,
+            oldGlyphIndices: oldGlyphs
+        )
+    }
+
+    /// Erases the old key signatures, at the start of the staff and where the key changes, and draws
+    /// the new ones. Nothing changes at the start when the key stays the same.
+    func redrawKeySignatures(in edit: inout PageEdit) {
+        let opening = keySignaturePlacement(spacing: keySpacing)
+        for placement in [opening].compactMap(\.self) + keyChangePlacements() {
+            for index in placement.oldGlyphIndices {
+                erase(glyphs[index], in: &edit)
+            }
+            edit.ink = (placement.oldGlyphIndices.first ?? staff.source.clefGlyphIndex).map { glyphs[$0].glyph.color }
+                ?? glyphs.first?.glyph.color
+            for (accidental, origin) in zip(placement.accidentals, placement.origins) {
+                edit.draw(symbols.mark(accidental, at: origin, size: symbolSize, ink: edit.ink))
+            }
         }
     }
 

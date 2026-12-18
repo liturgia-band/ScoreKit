@@ -83,7 +83,7 @@ extension StaffTransposition {
         }
     }
 
-    /// Moves the filled beams and ties near the staff with the notes they belong to. Both are erased
+    /// Moves the beams and ties near the staff with the notes they belong to. Both are erased
     /// by their own shape. A beam moves as the map moves its points, which keeps it on its stems,
     /// and to the other side of the notes with stems that change direction. A tie moves with the
     /// notes at its ends, so that it stays joined to both, also when one of them lies beyond the
@@ -107,25 +107,29 @@ extension StaffTransposition {
             }
             let bounds = path.bounds
             let midY = Double(bounds.midY)
-            guard path.paint != .stroke, lines.top - verticalReach < midY, midY < lines.bottom + verticalReach,
+            guard lines.top - verticalReach < midY, midY < lines.bottom + verticalReach,
                   lines.left - 2 < bounds.minX, bounds.maxX < lines.right + 14,
-                  isTie(path)
+                  isTie(path), let ends = path.curveEnds
             else {
                 continue
             }
             let left = Double(bounds.minX)
             let right = Double(bounds.maxX)
-            let leftNote = note(nearTieEnd: left, midY: midY)
-            let rightNote = note(nearTieEnd: right, midY: midY)
+            // A slur that arches over its notes ends nearer to them than its middle does.
+            let leftNote = note(nearTieEnd: left, y: Double(ends.left.y))
+            let rightNote = note(nearTieEnd: right, y: Double(ends.right.y))
             let rightShift = rightNote.map { headShift(of: $0.event) } ?? map.displacement(at: right)
             // A tie that arrives from the previous system has no note at its left end, which lies
             // between the key signature and the first note; it starts after the new key instead.
-            let arrives = left < map.start && rightShift > 0
+            let arrives = left < (map.spanStart(at: right) ?? -.infinity) && rightShift > 0
             let leftShift = leftNote.map { headShift(of: $0.event) } ?? (arrives ? rightShift : map.displacement(at: left))
             let mirror = tieMirror(bounds: bounds, ends: [leftNote, rightNote].compactMap(\.self))
+            // A tie moves with the note it starts from; one that runs into a key change whose
+            // transposition moves notes by another step count is reported by the `Transposer`.
+            let tieOffset = offset(at: (leftNote ?? rightNote)?.event.x ?? left)
             var move = PathMove(
                 horizontal: .between(left: left, leftShift: leftShift, right: right, rightShift: rightShift),
-                dy: offset,
+                dy: tieOffset,
                 mirror: mirror
             )
             // An end that runs into a time signature, a clef or the stem of its note, which it kept
@@ -133,9 +137,9 @@ extension StaffTransposition {
             // starts beside that stem.
             let width = right - left
             let original = path.cgPath()
-            let ends = [leftNote, rightNote].compactMap(\.self)
-            let turned = ends.contains { plannedStem(of: $0.event)?.isFlipped == true }
-            let stems = turned ? ends.compactMap(stemBox) : []
+            let endNotes = [leftNote, rightNote].compactMap(\.self)
+            let turned = endNotes.contains { plannedStem(of: $0.event)?.isFlipped == true }
+            let stems = turned ? endNotes.compactMap(stemBox) : []
             let signs = signGlyphBoxes.map { CGPath(rect: $0, transform: nil) }.filter { !original.intersects($0) }
                 + stems.map { CGPath(rect: $0, transform: nil) }
             var shortening = (left: 0.0, right: 0.0)
@@ -148,7 +152,7 @@ extension StaffTransposition {
                 }
                 move = PathMove(
                     horizontal: .between(left: left, leftShift: leftShift + shortening.left, right: right, rightShift: rightShift - shortening.right),
-                    dy: offset,
+                    dy: tieOffset,
                     mirror: mirror
                 )
             }
@@ -200,17 +204,17 @@ extension StaffTransposition {
         return notes.contains { $0.event.glyphIndex != note.event.glyphIndex && $0.event.stem?.lineIndex == stem.lineIndex }
     }
 
-    /// The note of this staff closest to an end of a tie, or nil when none is near that end. A note
-    /// beyond a time signature from the end is not its note: a tie broken before a change of time
-    /// signature ends there.
-    private func note(nearTieEnd x: Double, midY: Double) -> PlacedNote? {
+    /// The note of this staff closest to an end of a tie at `x` and `y`, or nil when none is near
+    /// that end. A note beyond a time signature from the end is not its note: a tie broken before a
+    /// change of time signature ends there.
+    private func note(nearTieEnd x: Double, y: Double) -> PlacedNote? {
         let timeSignatures = glyphs.filter { glyph in
             if case .timeSignatureDigit = glyph.symbol { true } else { false }
         }.map { ($0.x + $0.right) / 2 }
         let near = notes
             .filter { note in
                 let middle = note.event.x + note.event.width / 2
-                return abs(note.event.y - midY) < Self.tieReach * spacing
+                return abs(note.event.y - y) < Self.tieReach * spacing
                     && !timeSignatures.contains { min(x, middle) < $0 && $0 < max(x, middle) }
             }
             .min { abs($0.event.x + $0.event.width / 2 - x) < abs($1.event.x + $1.event.width / 2 - x) }
@@ -229,11 +233,12 @@ extension StaffTransposition {
         }
     }
 
-    /// A tie: a flat shape of two curves that starts or ends near a notehead of this staff.
+    /// A tie: a flat shape of two curves, or a stroked single curve such as a dashed slur, that
+    /// starts or ends near a notehead of this staff.
     private func isTie(_ path: VectorPath) -> Bool {
         let bounds = path.bounds
         // A long slur arches higher than a tie.
-        guard path.segments.count(where: \.isCurve) == 2,
+        guard path.segments.count(where: \.isCurve) == (path.paint == .stroke ? 1 : 2),
               bounds.width > Self.minimumTieWidth,
               bounds.height < 3 * spacing + 0.15 * bounds.width
         else {
@@ -247,10 +252,7 @@ extension StaffTransposition {
         // apart in height, one of them at the top or the bottom of a barline, is the wing of a
         // repeat sign instead.
         let barlineReach = 2.0
-        let ends = path.segments.flatMap { segment -> [CGPoint] in
-            if case let .curve(from, _, _, to) = segment { [from, to] } else { [] }
-        }
-        if let leftEnd = ends.min(by: { $0.x < $1.x }), let rightEnd = ends.max(by: { $0.x < $1.x }),
+        if let (leftEnd, rightEnd) = path.curveEnds,
            abs(Double(leftEnd.y - rightEnd.y)) > spacing,
            staff.source.barlines.contains(where: { line in
                [leftEnd, rightEnd].contains { end in
@@ -279,6 +281,17 @@ extension StaffTransposition {
 }
 
 extension VectorPath {
+    /// The leftmost and rightmost ends of the curves of the path, or nil when it has no curve.
+    var curveEnds: (left: CGPoint, right: CGPoint)? {
+        let ends = segments.flatMap { segment -> [CGPoint] in
+            if case let .curve(from, _, _, to) = segment { [from, to] } else { [] }
+        }
+        guard let left = ends.min(by: { $0.x < $1.x }), let right = ends.max(by: { $0.x < $1.x }) else {
+            return nil
+        }
+        return (left, right)
+    }
+
     /// The ends of a stroked path made of exactly one straight line.
     var singleStrokedLine: (CGPoint, CGPoint)? {
         guard paint == .stroke, segments.count == 1, case let .line(start, end) = segments[0] else {

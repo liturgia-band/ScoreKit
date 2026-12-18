@@ -54,8 +54,10 @@ public struct ScoreDocument: Sendable {
 
     /// A new PDF with the score transposed by a number of semitones, up for positive values.
     ///
-    /// The interval is spelled so that the new key of the first staff has the fewest sharps or flats
-    /// (see `Transposition.init(semitones:from:)`). Zero semitones returns the original PDF unchanged.
+    /// The interval is spelled so that the new key has the fewest sharps or flats (see
+    /// `Transposition.init(semitones:from:)`); where the key changes, each key is spelled on its own,
+    /// so that the key signatures, notes and chord symbols of every part of the score agree with
+    /// each other. Zero semitones returns the original PDF unchanged.
     ///
     /// Use `transpose(by:)` to learn whether everything could be fitted.
     ///
@@ -76,7 +78,7 @@ public struct ScoreDocument: Sendable {
         guard semitones != 0 else {
             return TranspositionResult(pdf: pdf, warnings: [])
         }
-        let transposer = Transposer(score: score, pages: pages, transposition: transposition(by: semitones))
+        let transposer = Transposer(score: score, pages: pages, semitones: semitones)
         do {
             return try transposer.render(pdf)
         } catch {
