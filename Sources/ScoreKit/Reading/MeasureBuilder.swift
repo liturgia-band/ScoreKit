@@ -30,6 +30,7 @@ struct MeasureBuilder {
             timeSignature = changes.last?.signature ?? timeSignature
         }
         PickupMeasures.mark(in: &measures)
+        MeasureNumbers.assign(to: &measures, staves: staves)
     }
 
     /// Runs of staves that are read together: a staff of part index 0 and the staves joined to it below.

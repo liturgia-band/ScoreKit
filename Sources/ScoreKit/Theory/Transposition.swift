@@ -23,11 +23,20 @@ public struct Transposition: Sendable, Codable, Hashable, CustomStringConvertibl
     /// C therefore gives D♭ (five flats) rather than C♯ (seven sharps), and zero semitones from C♯
     /// major gives D♭ major.
     public init(semitones: Int, from key: KeySignature) {
+        self.init(semitones: semitones, from: key, preferringSharps: nil)
+    }
+
+    /// The transposition by `semitones` that gives `key` the fewest sharps or flats, as
+    /// `init(semitones:from:)` chooses it, except that between two new keys with as many
+    /// accidentals the one with sharps (`true`) or flats (`false`) wins, when a kind is given.
+    init(semitones: Int, from key: KeySignature, preferringSharps: Bool?) {
         // The nearest step count is always within 6/7 of a semitone, so it is always a candidate.
         let nearest = Int((Double(semitones) * 7 / 12).rounded())
         let candidates = (nearest - 2...nearest + 2).filter { abs(Double($0) * 12 / 7 - Double(semitones)) < 2.1 }
-        func cost(_ steps: Int) -> (Int, Int) {
-            (abs(key.fifths + 7 * semitones - 12 * steps), abs(steps))
+        func cost(_ steps: Int) -> (Int, Int, Int) {
+            let fifths = key.fifths + 7 * semitones - 12 * steps
+            let otherKind = preferringSharps.map { fifths != 0 && (fifths > 0) != $0 } ?? false
+            return (abs(fifths), otherKind ? 1 : 0, abs(steps))
         }
         let steps = candidates.min { cost($0) < cost($1) } ?? nearest
         self.init(diatonicSteps: steps, semitones: semitones)
@@ -77,6 +86,17 @@ extension ChordSymbol {
 }
 
 extension KeySignature {
+    /// The major key with this signature: `C` for none, `F#` for six sharps, `Cb` for seven flats.
+    public var majorTonic: ChordSymbol.Note {
+        // Each sharp moves the tonic a fifth up: four steps and seven semitones.
+        ChordSymbol.Note(step: .c).transposed(by: Transposition(diatonicSteps: 4 * fifths, semitones: 7 * fifths))
+    }
+
+    /// The minor key with this signature, a minor third below the major one: `A` for none.
+    public var minorTonic: ChordSymbol.Note {
+        majorTonic.transposed(by: Transposition(diatonicSteps: -2, semitones: -3))
+    }
+
     /// The key signature after transposing by an interval.
     ///
     /// Each diatonic step moves the key twelve fifths back and each semitone seven fifths on. A result

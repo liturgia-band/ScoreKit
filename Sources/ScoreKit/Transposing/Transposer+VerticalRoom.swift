@@ -3,6 +3,8 @@ extension Transposer {
     /// How a page is painted: the plan of its edits, and the bands its original content moves in.
     struct PageLayout {
         var plan: PagePlan
+        /// The score the plan was made for: this one, or the page read again as the bands move it.
+        var score: Score
         var bands: PageBands
         /// How many points of room the rows wanted, with their least clearances, that the page
         /// could not give.
@@ -20,7 +22,7 @@ extension Transposer {
         guard let plan = plan(ofPage: pageIndex, musicFont: musicFont) else {
             return nil
         }
-        var layout = PageLayout(plan: plan, bands: .identity, missingRoom: 0)
+        var layout = PageLayout(plan: plan, score: score, bands: .identity, missingRoom: 0)
         guard Self.wantsRoom(plan) else {
             return layout
         }
@@ -57,11 +59,11 @@ extension Transposer {
             guard let score = try? ScoreReader().read(movedPages) else {
                 break
             }
-            let moved = Transposer(score: score, pages: movedPages, semitones: semitones)
+            let moved = Transposer(score: score, pages: movedPages, keys: keys)
             guard let movedPlan = moved.plan(ofPage: pageIndex, musicFont: musicFont) else {
                 break
             }
-            layout = PageLayout(plan: movedPlan, bands: bands, missingRoom: missing)
+            layout = PageLayout(plan: movedPlan, score: score, bands: bands, missingRoom: missing)
             current = movedPlan
             if movedPlan.rows.wantedRoom.isEmpty {
                 break

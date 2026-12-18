@@ -3,7 +3,7 @@ import Foundation
 
 /// Transposes a score in place: each page of the original PDF is kept, and only what changes is
 /// erased and drawn anew. Every key of the score is transposed by the same number of semitones,
-/// each spelled so that its new key has the fewest sharps or flats. Where the new notation needs more room, the start of a system is
+/// each spelled as `keys` says. Where the new notation needs more room, the start of a system is
 /// respaced, chord rows rise and lyrics move down; what moves is erased and drawn again from its
 /// own outline. Where that is not enough, staves move apart into the free space of the page.
 struct Transposer {
@@ -11,45 +11,112 @@ struct Transposer {
     /// The pages the score was read from; the transposer finds beams, ties, ledger lines and the
     /// outlines of glyphs among them.
     let pages: [PageContent]
-    /// How far the score is transposed; positive is up.
-    let semitones: Int
+    /// How far the score is transposed, and how each key is spelled.
+    let keys: KeyTransposition
     /// The document's own designs of the symbols the transposer draws.
     let documentGlyphs: DocumentGlyphs
     /// How the document's chord symbols are set anew.
     let documentChords: DocumentChords
 
-    init(score: Score, pages: [PageContent], semitones: Int) {
+    init(score: Score, pages: [PageContent], keys: KeyTransposition) {
         self.score = score
         self.pages = pages
-        self.semitones = semitones
+        self.keys = keys
         documentGlyphs = DocumentGlyphs(pages: pages, staves: score.staves)
         documentChords = DocumentChords(
             pages: pages,
             chords: score.staves.flatMap(\.chords),
             transposed: score.staves.flatMap { staff in
-                staff.chords.map { $0.symbol.transposed(by: Self.transposition(fromKey: staff.fifths(at: $0.x), by: semitones)) }
+                staff.chords.map { $0.symbol.transposed(by: keys.transposition(fromKey: staff.fifths(at: $0.x))) }
             }
         )
     }
 
-    /// The transposition of a key, spelled so that the new key has the fewest sharps or flats.
-    static func transposition(fromKey fifths: Int, by semitones: Int) -> Transposition {
-        Transposition(semitones: semitones, from: KeySignature(clamping: fifths))
+    /// Every key by `semitones`, each spelled for the fewest sharps or flats.
+    init(score: Score, pages: [PageContent], semitones: Int) {
+        self.init(score: score, pages: pages, keys: KeyTransposition(semitones: semitones))
     }
 
-    /// The PDF the score was read from, transposed, with the warnings of every page.
+    /// The PDF the score was read from, transposed, with the warnings of every page and where its
+    /// chord symbols, staves and keys now stand.
     func render(_ pdf: Data) throws -> TranspositionResult {
         var warnings: [TranspositionWarning] = []
+        var staves: [Int: TransposedStaff] = [:]
+        var chords: [Int: [TransposedChord]] = [:]
         let data = try PDFOverlay.render(pdf) { pageIndex, musicFont in
             guard let layout = layout(ofPage: pageIndex, musicFont: musicFont) else {
                 return nil
             }
             warnings += layout.plan.warnings
+            for (index, staff, drawn) in placed(on: layout, pageIndex: pageIndex) {
+                staves[index] = staff
+                chords[index] = transposedChords(of: index, drawn: drawn, staff: staff)
+            }
             return PDFOverlay.Page(bands: layout.bands) { canvas in
                 layout.plan.paint(on: canvas)
             }
         }
-        return TranspositionResult(pdf: data, warnings: warnings)
+        let transposedStaves = score.staves.indices.map { index in
+            staves[index] ?? TransposedStaff(
+                staffIndex: index,
+                pageIndex: score.staves[index].pageIndex,
+                barlinePositions: score.staves[index].barlinePositions
+            )
+        }
+        return TranspositionResult(
+            pdf: data,
+            warnings: warnings,
+            chords: score.staves.indices.flatMap { chords[$0] ?? transposedChords(of: $0, drawn: [], staff: transposedStaves[$0]) },
+            staves: transposedStaves,
+            keyRegions: score.keyRegions.map { region in
+                var region = region
+                region.keySignature = keys.newKey(fromKey: region.keySignature.fifths)
+                if region.x > score.staves[region.staffIndex].lines.left {
+                    region.x = transposedStaves[region.staffIndex].x(ofOriginal: region.x)
+                }
+                return region
+            }
+        )
+    }
+
+    /// The staves of a laid out page, by index in `Score.staves`: where each stands, and its chord
+    /// symbols as they are drawn. A page that made room between its staves was planned from the
+    /// page as it looks then, read anew; its staves are those of this score in the same order.
+    private func placed(on layout: PageLayout, pageIndex: Int) -> [(index: Int, staff: TransposedStaff, drawn: [ChordPlacement])] {
+        let originals = score.staves.indices.filter { score.staves[$0].pageIndex == pageIndex }
+        let planned = layout.score.staves.indices.filter { layout.score.staves[$0].pageIndex == pageIndex }
+        return zip(originals, planned).map { index, plannedIndex in
+            let lines = score.staves[index].lines
+            let middle = CGPoint(x: (lines.left + lines.right) / 2, y: (lines.top + lines.bottom) / 2)
+            let map = layout.plan.transpositions.first { $0.index == plannedIndex }?.transposition.map ?? .identity
+            let staff = TransposedStaff(
+                staffIndex: index,
+                pageIndex: pageIndex,
+                verticalOffset: Double(layout.bands.moved(middle).y - middle.y),
+                barlinePositions: score.staves[index].barlinePositions.map(map.x),
+                map: map
+            )
+            return (index, staff, layout.plan.chords[plannedIndex] ?? [])
+        }
+    }
+
+    /// The transposed chord symbols of a staff, each with the box of what was drawn for it. A
+    /// symbol that could not be set anew keeps the box of the old one, moved with its staff.
+    private func transposedChords(of index: Int, drawn: [ChordPlacement], staff placed: TransposedStaff) -> [TransposedChord] {
+        let staff = score.staves[index]
+        return staff.chords.enumerated().map { chordIndex, chord in
+            let symbol = chord.symbol.transposed(by: keys.transposition(fromKey: staff.fifths(at: chord.x)))
+            let box = drawn.first { $0.oldGlyphIndices.first == chord.pageGlyphIndices.first }?.box
+                ?? chord.bounds.offsetBy(dx: placed.x(ofOriginal: chord.centerX) - chord.centerX, dy: placed.verticalOffset)
+            return TransposedChord(
+                staffIndex: index,
+                staffChordIndex: chordIndex,
+                pageIndex: staff.pageIndex,
+                symbol: symbol,
+                text: symbol.description,
+                bounds: box
+            )
+        }
     }
 
     /// How a page is painted over, or `nil` for a page the score has no staff on.
@@ -165,6 +232,7 @@ struct Transposer {
             staffLines: staffLines
         )
         warnings += rows.warnings.map { TranspositionWarning(kind: $0.kind, pageIndex: pageIndex, staffIndex: $0.staffIndex) }
+        var drawnChords: [Int: [ChordPlacement]] = [:]
         for index in staffIndices {
             for placement in chords[index] ?? [] {
                 let raised = placement.raised(by: rows.raises[index] ?? 0)
@@ -172,6 +240,7 @@ struct Transposer {
                 for mark in raised.marks {
                     edit.draw(mark, replacing: raised.oldGlyphIndices.map(PageEdit.Erased.glyph))
                 }
+                drawnChords[index, default: []].append(raised)
             }
         }
 
@@ -189,7 +258,8 @@ struct Transposer {
             warnings: warnings,
             respacings: respacings,
             transpositions: transpositions,
-            rows: rows
+            rows: rows,
+            chords: drawnChords
         )
     }
 
@@ -484,7 +554,7 @@ struct Transposer {
             staffAt: index,
             of: score,
             page: page,
-            semitones: semitones,
+            keys: keys,
             cancelledKey: cancelledKey,
             clef: score.staves[...index].last { $0.partIndex == staff.partIndex && $0.clef != nil }?.clef,
             symbols: symbols,
@@ -507,7 +577,7 @@ struct Transposer {
     private func splitsJoinedNotes(staffAt index: Int) -> Bool {
         let staff = score.staves[index]
         func shift(_ fifths: Int) -> Int {
-            Self.transposition(fromKey: fifths, by: semitones).staffShift
+            keys.transposition(fromKey: fifths).staffShift
         }
         if staff.events.contains(where: \.tie.continuesFromPreviousStaff), let previous = previousStaff(ofPartAt: index),
            shift(previous.closingKey) != shift(staff.fifths) {
@@ -535,6 +605,8 @@ struct PagePlan {
     var transpositions: [(index: Int, transposition: StaffTransposition)]
     /// The chord rows and lyrics moved clear of the notation.
     var rows: RowMoves
+    /// The chord symbols as they are drawn, by index of their staff in `Score.staves`.
+    var chords: [Int: [ChordPlacement]]
 
     func paint(on canvas: PageCanvas) {
         erasure.paint(on: canvas)

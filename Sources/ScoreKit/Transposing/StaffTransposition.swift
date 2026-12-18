@@ -3,7 +3,7 @@ import CoreGraphics
 /// The edits that transpose one staff in place.
 ///
 /// Each key on the staff is transposed on its own (`transposition(at:)`), so that every new key
-/// has the fewest sharps or flats. Only what moves or changes is erased: noteheads, stems, flags, beams, ties and augmentation dots
+/// has the fewest sharps or flats, or the signature asked for. Only what moves or changes is erased: noteheads, stems, flags, beams, ties and augmentation dots
 /// move up or down together by the same distance, drawn again from their own outlines; stems that
 /// change direction (`StemLayout`) take their beams, flags and ties along. Note accidentals, ledger
 /// lines, the key signatures and chord symbols are drawn anew, in the document's own design where it
@@ -21,9 +21,9 @@ struct StaffTransposition {
     }
 
     let staff: Staff
-    /// How far the score is transposed, in semitones; each key on the staff is transposed by
-    /// `transposition(at:)`.
-    let semitones: Int
+    /// How far the score is transposed, and how each key is spelled; each key on the staff is
+    /// transposed by `transposition(at:)`.
+    let keys: KeyTransposition
     /// The original key whose transposition the key signature at the start of the staff cancels
     /// with naturals: the key of the previous staff of the part, when the key changes at the start
     /// of this staff without a key signature at the end of that staff announcing it.
@@ -71,7 +71,7 @@ struct StaffTransposition {
         staffAt index: Int,
         of score: Score,
         page: PageContent,
-        semitones: Int,
+        keys: KeyTransposition,
         cancelledKey: Int? = nil,
         clef: Clef? = nil,
         symbols: NotationGlyphs,
@@ -82,10 +82,10 @@ struct StaffTransposition {
     ) {
         let staff = score.staves[index]
         self.staff = staff
-        self.semitones = semitones
+        self.keys = keys
         self.cancelledKey = cancelledKey
         self.clef = staff.clef ?? clef ?? .treble
-        newKey = KeySignature(clamping: staff.fifths).transposed(by: Transposition(semitones: semitones, from: KeySignature(clamping: staff.fifths)))
+        newKey = keys.newKey(fromKey: staff.fifths)
         measures = score.measures.filter { $0.staffIndex == index }.map { measure in
             measure.events.compactMap { event in
                 event.note.map { PlacedNote(event: staff.events[event.staffEventIndex], pitch: $0.pitch) }
@@ -104,7 +104,7 @@ struct StaffTransposition {
         stemLayout = StemLayout(
             staff: staff,
             notes: notes.map(\.event),
-            staffShift: { Transposition(semitones: semitones, from: KeySignature(clamping: staff.fifths(at: $0))).staffShift },
+            staffShift: { keys.transposition(fromKey: staff.fifths(at: $0)).staffShift },
             keeping: keepingStems
         ) { left, right in
             !multiVoiceSpans.contains { $0.lowerBound < right && left < $0.upperBound }
@@ -125,10 +125,9 @@ struct StaffTransposition {
         eraseChordSymbols(in: &edit)
     }
 
-    /// The transposition of the key in force at `x`, spelled so that its new key has the fewest
-    /// sharps or flats.
+    /// The transposition of the key in force at `x`, spelled as `keys` says.
     func transposition(at x: Double) -> Transposition {
-        Transposition(semitones: semitones, from: KeySignature(clamping: staff.fifths(at: x)))
+        keys.transposition(fromKey: staff.fifths(at: x))
     }
 
     /// How far noteheads at `x` move down, in points; negative is up.

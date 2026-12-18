@@ -29,10 +29,9 @@ extension StaffTransposition {
         var ledgerLines: Set<LedgerLine> = []
         for measure in measures {
             // A measure is in one key: the one in force at its first note.
-            let transposition = transposition(at: measure.first?.event.x ?? lines.left)
-            var accidentals = MeasureAccidentals(
-                key: KeySignature(clamping: staff.fifths(at: measure.first?.event.x ?? lines.left)).transposed(by: transposition)
-            )
+            let start = measure.first?.event.x ?? lines.left
+            let transposition = transposition(at: start)
+            var accidentals = MeasureAccidentals(key: transposedKey(staff.fifths(at: start)))
             for note in measure {
                 guard let position = note.event.staffPosition, case .notehead(let notehead) = note.event.symbol else {
                     continue
@@ -327,8 +326,7 @@ extension StaffTransposition {
 
     /// The new key that an original key of this staff is transposed to.
     func transposedKey(_ fifths: Int) -> KeySignature {
-        let key = KeySignature(clamping: fifths)
-        return key.transposed(by: Transposition(semitones: semitones, from: key))
+        keys.newKey(fromKey: fifths)
     }
 
     /// The transposed key signature at the start of the staff, where the old one started or, on a

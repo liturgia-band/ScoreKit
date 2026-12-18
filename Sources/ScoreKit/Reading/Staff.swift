@@ -24,12 +24,12 @@ public struct Staff: Sendable, Equatable {
     public var fifths: Int
     /// Key signatures printed after a barline, left to right: a change of key inside the staff, or one
     /// after its last barline that announces the key of the next staff.
-    public var keyChanges: [KeyChange] = []
+    public var keyChanges: [KeyChange]
     /// The time signature printed at the start of this staff, before its first note or rest, if any.
     public var timeSignature: TimeSignature?
     /// Every time signature printed on this staff, left to right, the one at its start included. A
     /// signature printed after a barline holds from there on, for all staves of the system.
-    public var timeSignatures: [PlacedTimeSignature] = []
+    public var timeSignatures: [PlacedTimeSignature]
     /// The measure number printed in italics below the start of the staff, if any.
     public var printedMeasureNumber: Int?
     /// Chord symbols above the staff, left to right.
@@ -48,6 +48,50 @@ public struct Staff: Sendable, Equatable {
     public var events: [StaffEvent]
     /// The page geometry the staff was read from.
     public var source: StaffSource
+
+    /// Creates a staff from its parts; one built by hand has no page geometry unless it is given
+    /// the `source` of a staff that was read.
+    public init(
+        pageIndex: Int,
+        partIndex: Int = 0,
+        lines: StaffLines,
+        barlinePositions: [Double],
+        clef: Clef? = nil,
+        printedFifths: Int = 0,
+        fifths: Int = 0,
+        keyChanges: [KeyChange] = [],
+        timeSignature: TimeSignature? = nil,
+        timeSignatures: [PlacedTimeSignature] = [],
+        printedMeasureNumber: Int? = nil,
+        chords: [PlacedChord] = [],
+        labels: [SectionLabel] = [],
+        voltas: [Volta] = [],
+        repeats: [RepeatSign] = [],
+        lyrics: [LyricSyllable] = [],
+        lyricLines: [LyricLine] = [],
+        events: [StaffEvent] = [],
+        source: StaffSource = .empty
+    ) {
+        self.pageIndex = pageIndex
+        self.partIndex = partIndex
+        self.lines = lines
+        self.barlinePositions = barlinePositions
+        self.clef = clef
+        self.printedFifths = printedFifths
+        self.fifths = fifths
+        self.keyChanges = keyChanges
+        self.timeSignature = timeSignature
+        self.timeSignatures = timeSignatures
+        self.printedMeasureNumber = printedMeasureNumber
+        self.chords = chords
+        self.labels = labels
+        self.voltas = voltas
+        self.repeats = repeats
+        self.lyrics = lyrics
+        self.lyricLines = lyricLines
+        self.events = events
+        self.source = source
+    }
 }
 
 /// The five lines of a staff.
@@ -64,6 +108,16 @@ public struct StaffLines: Sendable, Equatable {
     public var right: Double
     /// Stroke width of the lines.
     public var lineWidth: Double
+
+    /// Creates the lines of a staff.
+    public init(top: Double, spacing: Double, bottom: Double, left: Double, right: Double, lineWidth: Double) {
+        self.top = top
+        self.spacing = spacing
+        self.bottom = bottom
+        self.left = left
+        self.right = right
+        self.lineWidth = lineWidth
+    }
 
     /// y of a staff position: 0 is the top line, each step down is half a line spacing.
     public func y(ofStaffPosition position: Int) -> Double {
@@ -108,6 +162,13 @@ public struct KeyChange: Sendable, Equatable {
     /// Indices into `StaffSource.glyphs` of its accidentals, left to right, naturals that cancel the
     /// old key included.
     public var glyphIndices: [Int]
+
+    /// Creates a key change.
+    public init(x: Double, fifths: Int, glyphIndices: [Int] = []) {
+        self.x = x
+        self.fifths = fifths
+        self.glyphIndices = glyphIndices
+    }
 }
 
 /// A chord symbol above a staff.
@@ -133,6 +194,13 @@ public struct PlacedChord: Sendable, Equatable {
             CGRect(x: line.left, y: line.y - line.lineWidth / 2, width: line.right - line.left, height: line.lineWidth)
         }
         return (glyphs.compactMap(\.inkBox) + [bar].compactMap(\.self)).reduce(CGRect.null) { $0.union($1) }
+    }
+}
+
+extension PlacedChord {
+    /// Creates a chord symbol printed by `glyphs`.
+    public init(symbol: ChordSymbol, text: String, x: Double, centerX: Double, glyphs: [Glyph]) {
+        self.init(symbol: symbol, text: text, x: x, centerX: centerX, glyphs: glyphs, pageGlyphIndices: [], stack: nil)
     }
 }
 
@@ -381,4 +449,18 @@ public struct StaffSource: Sendable, Equatable {
     /// Indices into `PageContent.paths` of the paths that draw only barlines, at least one of them
     /// this staff's.
     var barlinePathIndices: Set<Int> = []
+
+    /// The geometry of a staff built by hand: none.
+    @usableFromInline static let empty = StaffSource(
+        glyphs: [],
+        clefGlyphIndex: nil,
+        keySignatureGlyphIndices: [],
+        timeSignatureGlyphIndices: [],
+        commonTimeGlyphIndices: [],
+        repeatDotGlyphIndices: [],
+        musicFontSize: 0,
+        noteheadFontSize: 0,
+        stems: [],
+        barlines: []
+    )
 }

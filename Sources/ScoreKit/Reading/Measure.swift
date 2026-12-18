@@ -13,6 +13,10 @@ public struct Measure: Sendable, Equatable {
     /// `Staff.printedMeasureNumber`, on the first measure of the staff only. Lost when the first bar of
     /// the staff holds no notes, as in the reference implementation.
     public var printedNumber: Int?
+    /// The number of the measure in its part, counted barline by barline from the printed measure
+    /// numbers, so that bars without notes count too; counted from 1 when the score prints none.
+    /// `nil` for a pickup.
+    public var number: Int?
     /// The key signature the pitches were spelled in: `Staff.fifths` of the measure's staff.
     public var fifths: Int
     /// The time signature in force: printed in this measure or before it in the same system, or on an
@@ -35,17 +39,60 @@ public struct Measure: Sendable, Equatable {
     public var expectedLength: Fraction
     /// The length of each voice, voice 1 first: one entry, the same as `length`, for a measure with a
     /// single voice.
-    public var voiceLengths: [Fraction] = []
+    public var voiceLengths: [Fraction]
     /// The measure is a pickup: the first measure of its part, shorter than the time signature.
-    public var isPickup = false
+    public var isPickup: Bool
     /// The measure is shorter than the time signature by just the length of the pickup, and ends the
     /// part or the passage that a repeat sends back to the start.
-    public var completesPickup = false
+    public var completesPickup: Bool
 
     /// Whether every voice adds up to the time signature, or the measure is a pickup or the measure
     /// that completes one.
     public var isComplete: Bool {
         isPickup || completesPickup || voiceLengths.allSatisfy { $0 == expectedLength }
+    }
+
+    /// Creates a measure from its parts.
+    public init(
+        staffIndex: Int,
+        pageIndex: Int,
+        partIndex: Int,
+        left: Double,
+        right: Double,
+        printedNumber: Int? = nil,
+        number: Int? = nil,
+        fifths: Int,
+        timeSignature: TimeSignature,
+        events: [MeasureEvent],
+        chords: [MeasureChord] = [],
+        label: String? = nil,
+        volta: Int? = nil,
+        repeats: [RepeatDirection] = [],
+        length: Fraction,
+        expectedLength: Fraction,
+        voiceLengths: [Fraction] = [],
+        isPickup: Bool = false,
+        completesPickup: Bool = false
+    ) {
+        self.staffIndex = staffIndex
+        self.pageIndex = pageIndex
+        self.partIndex = partIndex
+        self.left = left
+        self.right = right
+        self.printedNumber = printedNumber
+        self.number = number
+        self.fifths = fifths
+        self.timeSignature = timeSignature
+        self.events = events
+        self.chords = chords
+        self.label = label
+        self.volta = volta
+        self.repeats = repeats
+        self.length = length
+        self.expectedLength = expectedLength
+        self.voiceLengths = voiceLengths
+        self.isPickup = isPickup
+        self.completesPickup = completesPickup
     }
 }
 
@@ -66,13 +113,34 @@ public struct MeasureEvent: Sendable, Equatable {
     /// 1 for the only voice of the measure, or for the upper of two voices on the staff, whose stems
     /// point up; 2 for the lower one, whose stems point down. Each voice adds up to the time signature
     /// on its own, and the stems of a measure with two voices show which voice a note is in.
-    public var voice = 1
+    public var voice: Int
     /// Whether this is a rhythm slash: one beat without a pitch.
-    public var isRhythmSlash = false
+    public var isRhythmSlash: Bool
 
     /// Whether this is a rest (or a rhythm slash).
     public var isRest: Bool {
         note == nil
+    }
+
+    /// Creates a note or rest placed in time.
+    public init(
+        staffEventIndex: Int,
+        x: Double,
+        onset: Fraction,
+        duration: Fraction,
+        dots: Int = 0,
+        note: Note?,
+        voice: Int = 1,
+        isRhythmSlash: Bool = false
+    ) {
+        self.staffEventIndex = staffEventIndex
+        self.x = x
+        self.onset = onset
+        self.duration = duration
+        self.dots = dots
+        self.note = note
+        self.voice = voice
+        self.isRhythmSlash = isRhythmSlash
     }
 }
 
@@ -95,6 +163,27 @@ public struct Note: Sendable, Equatable {
     public var tieStop: Bool
     /// The lyric sung on this note, if any.
     public var lyric: Lyric?
+
+    /// Creates the content of a notehead.
+    public init(
+        pitch: Pitch,
+        hasAccidental: Bool = false,
+        beamCount: Int = 0,
+        stemUp: Bool = false,
+        isCue: Bool = false,
+        tieStart: Bool = false,
+        tieStop: Bool = false,
+        lyric: Lyric? = nil
+    ) {
+        self.pitch = pitch
+        self.hasAccidental = hasAccidental
+        self.beamCount = beamCount
+        self.stemUp = stemUp
+        self.isCue = isCue
+        self.tieStart = tieStart
+        self.tieStop = tieStop
+        self.lyric = lyric
+    }
 }
 
 /// A lyric syllable attached to a note.
@@ -103,6 +192,12 @@ public struct Lyric: Sendable, Equatable {
     public var text: String
     /// Where the syllable stands in its word.
     public var syllabic: Syllabic
+
+    /// Creates a syllable.
+    public init(text: String, syllabic: Syllabic) {
+        self.text = text
+        self.syllabic = syllabic
+    }
 }
 
 /// The place of a syllable in its word, as in MusicXML.
@@ -127,4 +222,12 @@ public struct MeasureChord: Sendable, Equatable {
     public var onset: Fraction
     /// Index into the staff's `chords`.
     public var staffChordIndex: Int
+
+    /// Creates a chord symbol placed in time.
+    public init(symbol: ChordSymbol, text: String, onset: Fraction, staffChordIndex: Int) {
+        self.symbol = symbol
+        self.text = text
+        self.onset = onset
+        self.staffChordIndex = staffChordIndex
+    }
 }

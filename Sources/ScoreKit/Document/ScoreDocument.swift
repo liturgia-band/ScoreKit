@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Sheet music read from a vector PDF, ready to be transposed.
@@ -42,9 +43,19 @@ public struct ScoreDocument: Sendable {
         self.pages = pages
     }
 
+    /// The size of each page as a viewer shows it, in points, as `PageContent.size`.
+    public var pageSizes: [CGSize] {
+        pages.map(\.size)
+    }
+
     /// The key signature in force on the first staff.
     public var keySignature: KeySignature {
         KeySignature(clamping: score.staves.first?.fifths ?? 0)
+    }
+
+    /// The keys of the score in order: that of the first staff, then every change of key.
+    public var keyRegions: [KeyRegion] {
+        score.keyRegions
     }
 
     /// The key signature the first staff gets when the score is transposed by `semitones`.
@@ -75,15 +86,61 @@ public struct ScoreDocument: Sendable {
     ///
     /// - Throws: `ScoreDocumentError.cannotWriteOutput` when the PDF could not be written.
     public func transpose(by semitones: Int) throws(ScoreDocumentError) -> TranspositionResult {
-        guard semitones != 0 else {
-            return TranspositionResult(pdf: pdf, warnings: [])
+        try transpose(KeyTransposition(semitones: semitones))
+    }
+
+    /// The score transposed so that the first key becomes exactly `key`, as `transpose(by:)` does
+    /// otherwise.
+    ///
+    /// The signature passed decides the spelling: six sharps or six flats, C-sharp or D-flat major.
+    /// Later keys move by the same number of semitones, each spelled with the fewest sharps or flats
+    /// and, between two spellings with as many, with sharps when `key` has sharps and flats when it
+    /// has flats. The first key itself returns the original PDF unchanged.
+    ///
+    /// - Throws: `ScoreDocumentError.cannotWriteOutput` when the PDF could not be written.
+    public func transpose(to key: KeySignature, direction: TranspositionDirection = .nearest) throws(ScoreDocumentError) -> TranspositionResult {
+        try transpose(KeyTransposition(from: keySignature, to: key, direction: direction))
+    }
+
+    /// The semitones `transpose(to:direction:)` moves the score by to reach `key`; positive is up.
+    public func semitones(to key: KeySignature, direction: TranspositionDirection = .nearest) -> Int {
+        KeyTransposition.semitones(from: keySignature, to: key, direction: direction)
+    }
+
+    private func transpose(_ keys: KeyTransposition) throws(ScoreDocumentError) -> TranspositionResult {
+        guard !keys.isIdentity else {
+            return original
         }
-        let transposer = Transposer(score: score, pages: pages, semitones: semitones)
+        let transposer = Transposer(score: score, pages: pages, keys: keys)
         do {
             return try transposer.render(pdf)
         } catch {
             throw .cannotWriteOutput
         }
+    }
+
+    /// The original PDF, with its chord symbols, staves and keys where they stand.
+    private var original: TranspositionResult {
+        TranspositionResult(
+            pdf: pdf,
+            warnings: [],
+            chords: score.staves.enumerated().flatMap { staffIndex, staff in
+                staff.chords.enumerated().map { chordIndex, chord in
+                    TransposedChord(
+                        staffIndex: staffIndex,
+                        staffChordIndex: chordIndex,
+                        pageIndex: staff.pageIndex,
+                        symbol: chord.symbol,
+                        text: chord.text,
+                        bounds: chord.bounds
+                    )
+                }
+            },
+            staves: score.staves.enumerated().map { index, staff in
+                TransposedStaff(staffIndex: index, pageIndex: staff.pageIndex, barlinePositions: staff.barlinePositions)
+            },
+            keyRegions: score.keyRegions
+        )
     }
 
     private func transposition(by semitones: Int) -> Transposition {

@@ -95,6 +95,25 @@ import Testing
             #expect(plan.erasure.check.touched.isEmpty, "page \(index): erased areas reach into \(plan.erasure.check.touched)")
             #expect(plan.erasure.check.overlaps.isEmpty, "page \(index): \(plan.erasure.check.overlaps.map(\.description))")
         }
+
+        // Each chord symbol of the result lies on its page and covers the ink drawn for it.
+        let staves = document.score.staves
+        #expect(result.chords.map { "\($0.staffIndex) \($0.staffChordIndex)" }
+            == staves.indices.flatMap { index in staves[index].chords.indices.map { "\(index) \($0)" } })
+        for chord in result.chords {
+            let page = CGRect(origin: .zero, size: document.pageSizes[chord.pageIndex])
+            #expect(page.contains(chord.bounds), "\(chord.text) lies on page \(chord.pageIndex)")
+            let first = staves[chord.staffIndex].chords[chord.staffChordIndex].pageGlyphIndices.first
+            let ink = plans[chord.pageIndex].erasure.edit.marks
+                .filter { $0.replaces.contains { $0 == first.map(PageEdit.Erased.glyph) } }
+                .flatMap { PageEdit.inkBoxes(of: $0.mark, musicFont: musicFont) }
+            #expect(!ink.isEmpty && ink.allSatisfy { chord.bounds.insetBy(dx: -0.01, dy: -0.01).contains($0) }, "\(chord.text) covers its ink")
+        }
+        #expect(result.staves.map(\.barlinePositions.count) == staves.map(\.barlinePositions.count))
+        // The measures are numbered as the score prints them.
+        for measure in document.score.measures where measure.printedNumber != nil {
+            #expect(measure.number == measure.printedNumber, "staff \(measure.staffIndex)")
+        }
         return (plans, result, musicFont)
     }
 

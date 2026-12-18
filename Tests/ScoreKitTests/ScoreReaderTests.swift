@@ -85,10 +85,10 @@ import Testing
     /// spelled on its own, so the notes after the change keep their staff positions.
     @Test func readsAndTransposesKeyChangeInsideStaff() throws {
         // Each glyph is outlined by a box around its baseline, as a PDF outlines it.
-        func glyph(_ text: String, x: CGFloat, y: CGFloat, advance: CGFloat = 9) -> Glyph {
+        func glyph(_ text: String, x: CGFloat, y: CGFloat, advance: CGFloat = 9, fontName: String = "Maestro") -> Glyph {
             let box = CGRect(x: x, y: y - 4, width: advance, height: 8)
             let outline = VectorPath(paint: .fill, lineWidth: 0, isClosed: true, bounds: box, segments: [.rectangle(box)])
-            return Glyph(text: text, origin: CGPoint(x: x, y: y), advance: advance, fontName: "Maestro", fontSize: 32, outline: outline)
+            return Glyph(text: text, origin: CGPoint(x: x, y: y), advance: advance, fontName: fontName, fontSize: fontName == "Maestro" ? 32 : 12, outline: outline)
         }
         func line(from: CGPoint, to: CGPoint, width: CGFloat = 0.8) -> VectorPath {
             VectorPath(
@@ -113,6 +113,8 @@ import Testing
             glyph("˙", x: 285, y: 116),
             glyph("˙", x: 380, y: 100),
             glyph("w", x: 520, y: 104),
+            glyph("G", x: 120, y: 80, fontName: "Times-Roman"),
+            glyph("F", x: 285, y: 80, fontName: "Times-Roman"),
         ]
         let page = PageContent(size: CGSize(width: 700, height: 300), glyphs: glyphs, paths: staffLines + barlines)
 
@@ -137,6 +139,32 @@ import Testing
         // The five sharps are wider than the old signature: the measure after it makes room.
         #expect(plan.respacings.first?.map.covers(285) == true)
         #expect(plan.warnings.isEmpty)
+
+        // The result tells where the chord symbols, barlines and keys now stand.
+        let result = try Transposer(score: score, pages: [page], semitones: 1).render(Self.blankPDF(size: page.size))
+        #expect(result.chords.map(\.text) == ["Ab", "F#"])
+        #expect(result.chords.map(\.staffChordIndex) == [0, 1])
+        let placed = try #require(result.staves.first)
+        #expect(result.staves.count == 1 && placed.verticalOffset == 0)
+        #expect(placed.barlinePositions == [50, 250, 450, 650])
+        for (chord, original) in zip(result.chords, staff.chords) {
+            #expect(CGRect(origin: .zero, size: page.size).contains(chord.bounds))
+            #expect(abs(chord.bounds.minX - placed.x(ofOriginal: original.x)) < 1, "\(chord.text) moves with its notes")
+        }
+        #expect(result.keyRegions.map(\.keySignature.fifths) == [-4, 5])
+        #expect(result.keyRegions.map(\.x) == [50, 250])
+        #expect(result.keyRegions.map(\.firstMeasureIndex) == [0, 1])
+    }
+
+    private static func blankPDF(size: CGSize) throws -> Data {
+        let data = NSMutableData()
+        var mediaBox = CGRect(origin: .zero, size: size)
+        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
+        context.beginPage(mediaBox: &mediaBox)
+        context.endPage()
+        context.closePDF()
+        return data as Data
     }
 
     @Test(.enabled(if: Fixtures.isAvailable), arguments: PDFContentExtractorTests.fixtureNames)

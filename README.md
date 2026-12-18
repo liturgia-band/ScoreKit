@@ -48,8 +48,22 @@ Reading and transposing are synchronous, so call them off the main actor. `Score
 | `keySignature(transposedBy: Int) -> KeySignature` | The key signature after transposing by that many semitones. |
 | `transpose(by: Int) throws(ScoreDocumentError) -> TranspositionResult` | The transposed PDF as `pdf`, with `warnings` for anything that did not fit. |
 | `transposed(by: Int) throws(ScoreDocumentError) -> Data` | The transposed PDF alone. |
+| `transpose(to: KeySignature, direction: TranspositionDirection) throws(ScoreDocumentError) -> TranspositionResult` | The score transposed so that the first key becomes exactly that key signature, moving `nearest` (at most a tritone), `up` or `down`. |
+| `semitones(to: KeySignature, direction: TranspositionDirection) -> Int` | The semitones `transpose(to:direction:)` moves by. |
+| `keyRegions: [KeyRegion]` | The keys of the score in order, each with the staff, x and first measure where it starts. |
+| `pageSizes: [CGSize]` | The size of each page as a viewer shows it. |
 
 Positive semitones transpose up. The interval is spelled so that the new key has the fewest sharps or flats, which makes a semitone up from B major come out as C major. Transposing by zero returns the original data.
+
+With `transpose(to:)` the key signature passed decides the spelling of the first key, so six sharps and six flats, or C-sharp and D-flat major, are both possible. Later keys move by the same number of semitones with the fewest sharps or flats, and take the kind of accidentals of the chosen key when two spellings have as many.
+
+### What transposing returns
+
+Besides `pdf` and `warnings`, a `TranspositionResult` tells where things stand on the new pages, so that an app can show the PDF and keep its own overlays aligned. Positions are in the points of `PageContent`, from the top-left corner of the page.
+
+- `chords` gives each chord symbol in the order of `Staff.chords`, with its transposed `symbol`, its `text` and the `bounds` of what was drawn.
+- `staves` gives each staff's `verticalOffset`, the new `barlinePositions`, and `x(ofOriginal:)` for any other x on it.
+- `keyRegions` gives the keys of the result.
 
 ### Errors
 
@@ -79,7 +93,7 @@ ScoreKit makes room when transposed notes need it. When the page has no room lef
 
 `document.score` has `staves`, `measures` and `diagnostics`.
 
-- A `Measure` has its key and time signature, its `events` (notes and rests with onset, duration, voice, pitch and lyric syllable), its `chords` with their onsets, and its section label, volta and repeat signs.
+- A `Measure` has its `number`, counted bar by bar from the printed measure numbers, its key and time signature, its `events` (notes and rests with onset, duration, voice, pitch and lyric syllable), its `chords` with their onsets, and its section label, volta and repeat signs.
 - A `Staff` has the same content as it is placed on the page, in PDF points.
 - `Staff.chords` gives each chord symbol with its `bounds` on the page.
 - `diagnostics.durationMismatches` lists the measures whose note lengths do not add up to the time signature, and `diagnostics.unknownGlyphs` the music glyphs the reader did not recognise. Use them to judge how well a sheet was read.
