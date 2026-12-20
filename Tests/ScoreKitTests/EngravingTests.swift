@@ -4,6 +4,13 @@ import Testing
 @testable import ScoreKit
 
 @Suite struct EngravingTests {
+    @Test func bundledMusicFontIsReachable() throws {
+        let font = try #require(BundledMusicFont.bravuraURL)
+        let license = try #require(BundledMusicFont.bravuraLicenseURL)
+        #expect(try Data(contentsOf: font).count > 100_000)
+        #expect(try String(contentsOf: license, encoding: .utf8).contains("SIL OPEN FONT LICENSE"))
+    }
+
     @Test func musicFontHasEveryGlyph() throws {
         let font = try MusicFont()
         for symbol in SMuFLGlyph.allCases {

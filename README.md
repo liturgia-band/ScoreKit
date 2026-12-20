@@ -151,6 +151,6 @@ ScoreKit was developed against real sheet music, which is under copyright and no
 
 ## Credits
 
-ScoreKit bundles [Bravura](https://github.com/steinbergmedia/bravura), © Steinberg Media Technologies GmbH, under the SIL Open Font License 1.1. The font and its licence are in `Sources/ScoreKit/Resources`.
+ScoreKit bundles [Bravura](https://github.com/steinbergmedia/bravura), © Steinberg Media Technologies GmbH, under the SIL Open Font License 1.1. The font and its licence are in `Sources/ScoreKit/Resources`. A host that draws music symbols itself can read both through `BundledMusicFont.bravuraURL` and `BundledMusicFont.bravuraLicenseURL`.
 
 The example is "Amazing Grace" (words by John Newton, early American melody), a public domain hymn as engraved by [PDHymns.com](https://www.pdhymns.com).
